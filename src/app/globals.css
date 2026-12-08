@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-paper text-ink antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+
+  /* Keyboard focus is visible everywhere, including on the navy panels. */
+  :focus-visible {
+    outline: 2px solid rgb(var(--ocas-accent));
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: rgb(var(--ocas-accent));
+    color: theme('colors.ink');
+  }
+}
+
+@layer utilities {
+  /* Faint grid used on the login panel so the navy doesn't read as a flat block. */
+  .bg-grid-ink {
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+    background-size: 44px 44px;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+}

@@ -1,0 +1,108 @@
+import type { Metadata } from 'next'
+
+import { pageTitle } from '@/brand'
+import { Badge, Card, CardHeader } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Field, Input } from '@/components/ui/field'
+import { ensureGradingDefaults, getGradingScheme } from '@/lib/academics'
+import { requireAdminTenant } from '@/lib/tenant'
+
+import { ActionForm } from '../action-form'
+import { saveSchoolSettingsAction } from '../actions'
+
+export const metadata: Metadata = {
+  title: pageTitle('School settings'),
+}
+
+export default async function SettingsPage() {
+  const { tenant } = await requireAdminTenant()
+
+  // Ensure grading defaults exist so the grading page is never blank
+  await ensureGradingDefaults(tenant)
+  const scheme = await getGradingScheme(tenant)
+
+  // Read current settings from the school's jsonb settings column
+  const currentSettings = tenant.settings || {}
+
+  return (
+    <Card>
+      <CardHeader title="School settings" subtitle="Your school's public information" />
+      <div className="p-5">
+        <ActionForm
+          action={saveSchoolSettingsAction}
+          submitLabel="Save settings"
+          pendingLabel="Saving"
+          successText="Settings saved."
+          labels={{
+            address: 'Address',
+            phone: 'Phone',
+            principalName: 'Principal name',
+            motto: 'Motto',
+          }}
+        >
+          <section>
+            <Field label="Address" htmlFor="address">
+              <Input
+                id="address"
+                name="address"
+                placeholder="Plot 123, ABC Estate, Lagos"
+                defaultValue={currentSettings.address ?? ''}
+                className="h-20"
+              />
+            </Field>
+          </section>
+
+          <section>
+            <Field label="Phone" htmlFor="phone">
+              <Input
+                id="phone"
+                name="phone"
+                placeholder="+2348031234567 or 08031234567"
+                defaultValue={currentSettings.phone ?? ''}
+                type="tel"
+                className="h-20"
+              />
+            </Field>
+          </section>
+
+          <section>
+            <Field label="Principal name" htmlFor="principalName">
+              <Input
+                id="principalName"
+                name="principalName"
+                placeholder="Dr. Adeola Smith"
+                defaultValue={currentSettings.principalName ?? ''}
+                className="h-20"
+              />
+            </Field>
+          </section>
+
+          <section>
+            <Field label="Motto" htmlFor="motto">
+              <Input
+                id="motto"
+                name="motto"
+                placeholder="Excellence is our Tradition"
+                defaultValue={currentSettings.motto ?? ''}
+                className="h-20"
+              />
+            </Field>
+          </section>
+
+          {/* Show grading scheme info below the form */}
+          <section className="mt-5 pt-4 border-t border-line">
+            <h3 className="text-[13px] font-medium text-ink mb-2">Grading scheme</h3>
+            <p className="text-[12px] leading-relaxed text-muted">
+              Your school uses the grading scheme displayed on the <a
+                href="/dashboard/setup/grading"
+                className="text-primary hover:underline"
+              >
+                Grading page
+              </a>. CA1 20 / CA2 20 / Exam 60, A1 75–100 down to F9 0–39.
+            </p>
+          </section>
+        </ActionForm>
+      </div>
+    </Card>
+  )
+}
