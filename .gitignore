@@ -6,6 +6,9 @@ build/
 # Local PGlite database
 .data/
 
+# Backup files
+*.bak
+
 .env
 .env.local
 .env.*.local
