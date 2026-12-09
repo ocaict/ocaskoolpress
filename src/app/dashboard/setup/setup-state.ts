@@ -9,6 +9,8 @@ export type SetupState = {
   errors: Record<string, string>
   /** Form-level message, for things that belong to no single field. */
   message?: string
+  /** Form-level success detail, e.g. how many rows an action wrote. */
+  successMessage?: string
   ok?: boolean
   /** Incremented on each success so the form knows to clear itself. */
   done: number

@@ -12,6 +12,7 @@
  */
 import { relations, sql } from 'drizzle-orm'
 import {
+  type AnyPgColumn,
   boolean,
   date,
   index,
@@ -81,14 +82,32 @@ export const users = pgTable(
     role: text('role').$type<Role>().notNull().default('admin'),
     /** Contact number, stored normalised (e.g. 08031234567). */
     phone: text('phone'),
+    /**
+     * A parent/guardian's phone, used to spot siblings for sibling discounts.
+     * Only meaningful for `role = 'student'`; the real guardian relationship
+     * arrives with the parent portal in Phase 12.
+     */
+    guardianPhone: text('guardian_phone'),
     /** Deactivated staff keep their history but cannot sign in. */
     isActive: boolean('is_active').notNull().default(true),
+    /**
+     * The class arm a student is currently in. Only meaningful for
+     * `role = 'student'`; fee structures are billed per class arm, so bulk
+     * invoicing needs this link. Phase 12 replaces it with term-by-term
+     * `student_enrolments`.
+     */
+    // Explicit return type: users and class_arms reference each other, and
+    // TypeScript cannot infer through that cycle.
+    classArmId: text('class_arm_id').references((): AnyPgColumn => classArms.id, {
+      onDelete: 'set null',
+    }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     emailIdx: uniqueIndex('users_email_key').on(table.email),
     schoolIdx: index('users_school_idx').on(table.schoolId),
+    classArmIdx: index('users_class_arm_idx').on(table.classArmId),
   })
 )
 
@@ -674,6 +693,10 @@ export const feeStructures = pgTable(
     academicTermId: text('academic_term_id')
       .notNull()
       .references(() => academicTerms.id, { onDelete: 'cascade' }),
+    /** How many invoices one student gets for this structure (1 = pay in full). */
+    installmentCount: integer('installment_count').notNull().default(1),
+    /** Days between installment due dates. */
+    installmentIntervalDays: integer('installment_interval_days').notNull().default(30),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -737,6 +760,8 @@ export const invoices = pgTable(
       .notNull()
       .references(() => feeStructures.id, { onDelete: 'cascade' }),
     dueDate: timestamp('due_date', { withTimezone: true }),
+    /** Which slice of an installment-split structure this invoice is (1-based). */
+    installmentNumber: integer('installment_number').notNull().default(1),
     /** open, paid, void, cancelled */
     status: text('status').notNull().default('open'),
     /** Amounts in kobo. */
@@ -753,7 +778,8 @@ export const invoices = pgTable(
     slotKey: uniqueIndex('invoices_slot_key').on(
       table.schoolId,
       table.studentId,
-      table.feeStructureId
+      table.feeStructureId,
+      table.installmentNumber
     ),
   })
 )
@@ -788,6 +814,41 @@ export const invoiceItems = pgTable(
     invoiceIdx: index('invoice_items_invoice_idx').on(table.invoiceId),
     feeHeadIdx: index('invoice_items_fee_head_idx').on(table.feeHeadId),
     slotKey: uniqueIndex('invoice_items_slot_key').on(table.invoiceId, table.feeHeadId),
+  })
+)
+
+/**
+ * A one-off change to what one invoice item costs: scholarship, staff child,
+ * hardship waiver, data-entry correction. `amount` is the kobo taken off the
+ * item, and every row is written with an `audit_logs` entry.
+ */
+export const feeAdjustments = pgTable(
+  'fee_adjustments',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    invoiceId: text('invoice_id')
+      .notNull()
+      .references(() => invoices.id, { onDelete: 'cascade' }),
+    invoiceItemId: text('invoice_item_id')
+      .notNull()
+      .references(() => invoiceItems.id, { onDelete: 'cascade' }),
+    /** Kobo removed from what is owed. Never negative. */
+    amount: integer('amount').notNull(),
+    /** scholarship, staff_child, sibling, hardship, correction, other */
+    reasonCode: text('reason_code').notNull(),
+    note: text('note'),
+    actorId: text('actor_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('fee_adjustments_school_idx').on(table.schoolId),
+    invoiceIdx: index('fee_adjustments_invoice_idx').on(table.invoiceId),
+    itemIdx: index('fee_adjustments_item_idx').on(table.invoiceItemId),
   })
 )
 
@@ -842,6 +903,8 @@ export const payments = pgTable(
     feeHeadId: text('fee_head_id').references(() => feeHeads.id, { onDelete: 'set null' }),
     /** Set when the payment settles an invoice. */
     invoiceId: text('invoice_id').references(() => invoices.id, { onDelete: 'set null' }),
+    /** Who handed over the money: the parent, guardian or student. */
+    payerName: text('payer_name'),
     amount: integer('amount').notNull(),
     /** Amount paid in kobo */
     paidAmount: integer('paid_amount').notNull().default(0),

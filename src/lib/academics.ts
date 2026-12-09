@@ -670,8 +670,19 @@ export type StudentRow = typeof users.$inferSelect
 
 export function listStudents(tenant: Tenant) {
   return db
-    .select({ id: users.id, name: users.name, email: users.email, role: users.role })
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      role: users.role,
+      classArmId: users.classArmId,
+      classArmName: classArms.name,
+      className: classes.name,
+      guardianPhone: users.guardianPhone,
+    })
     .from(users)
+    .leftJoin(classArms, eq(classArms.id, users.classArmId))
+    .leftJoin(classes, eq(classes.id, classArms.classId))
     .where(and(inSchool(users, tenant), eq(users.role, 'student')))
     .orderBy(asc(users.name))
 }

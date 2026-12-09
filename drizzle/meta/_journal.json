@@ -78,6 +78,20 @@
       "when": 1796777608317,
       "tag": "0010_wandering_thing",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796801153419,
+      "tag": "0011_salty_kulan_gath",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796838065383,
+      "tag": "0012_acoustic_puppet_master",
+      "breakpoints": true
     }
   ]
 }

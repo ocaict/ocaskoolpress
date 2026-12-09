@@ -13,6 +13,7 @@ import { Badge, Card, CardHeader } from '@/components/ui/card'
 import { formatNaira, formatNumber, formatPercent } from '@/lib/format'
 import { countSchoolUsers } from '@/lib/repository'
 import { requireUserTenant } from '@/lib/tenant'
+import { getFeeSummary } from '@/app/dashboard/setup/fees/actions'
 import { cn } from '@/lib/utils'
 
 export const metadata: Metadata = {
@@ -20,10 +21,10 @@ export const metadata: Metadata = {
 }
 
 /**
- * Sample figures so the shell can be reviewed before any data layer exists.
- * Replaced by real queries in Phase 4 (attendance) and Phase 7 (fees).
+ * Students and attendance are still sample figures, waiting on Phases 3 and 4.
+ * The fee cards are live: they read the invoices and receipts for this school.
  */
-const stats: {
+const placeholderStats: {
   label: string
   value: string
   detail: string
@@ -42,18 +43,6 @@ const stats: {
     value: formatPercent(94),
     detail: `${formatNumber(387)} of ${formatNumber(412)} marked`,
     icon: CalendarCheck2,
-  },
-  {
-    label: 'Fees collected',
-    value: formatNaira(842_000_000, { compact: true }),
-    detail: `62% of ${formatNaira(1_360_000_000, { compact: true })} billed`,
-    icon: Wallet,
-  },
-  {
-    label: 'Outstanding',
-    value: formatNaira(518_000_000, { compact: true }),
-    detail: '97 students owing',
-    icon: CreditCard,
   },
 ]
 
@@ -88,8 +77,31 @@ const nextUp = [
 
 export default async function DashboardPage() {
   const { user, tenant } = await requireUserTenant()
-  const staffCount = await countSchoolUsers(tenant)
+  const [staffCount, fees] = await Promise.all([countSchoolUsers(tenant), getFeeSummary(tenant)])
   const firstName = user.name.split(' ')[0] || 'there'
+  const collectedPercent =
+    fees.billed > 0 ? Math.round((fees.paid / fees.billed) * 100) : 0
+  const stats: {
+    label: string
+    value: string
+    detail: string
+    icon: LucideIcon
+    trend?: string
+  }[] = [
+    ...placeholderStats,
+    {
+      label: 'Fees collected',
+      value: formatNaira(fees.paid, { compact: true }),
+      detail: `${collectedPercent}% of ${formatNaira(fees.billed, { compact: true })} billed`,
+      icon: Wallet,
+    },
+    {
+      label: 'Outstanding',
+      value: formatNaira(fees.outstanding, { compact: true }),
+      detail: `${formatNumber(fees.defaulters)} invoice${fees.defaulters === 1 ? '' : 's'} owing`,
+      icon: CreditCard,
+    },
+  ]
   const today = new Intl.DateTimeFormat('en-NG', {
     weekday: 'long',
     day: 'numeric',

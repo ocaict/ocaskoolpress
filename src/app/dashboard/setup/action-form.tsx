@@ -97,7 +97,7 @@ export function ActionForm({
         {state.ok && state.done > 0 ? (
           <span className="inline-flex items-center gap-1 text-[12px] font-medium text-success">
             <Check className="h-3.5 w-3.5" strokeWidth={3} />
-            {successText}
+            {state.successMessage ?? successText}
           </span>
         ) : null}
       </div>

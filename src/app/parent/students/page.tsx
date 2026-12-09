@@ -41,12 +41,15 @@ export default async function StudentsPage() {
                   {student.email}
                 </div>
 
-                <div className="mt-3">
+                <div className="mt-3 flex flex-wrap gap-4">
+                  <a href="/parent/fees" className="text-primary hover underline">
+                    Balance and receipts
+                  </a>
                   <a
                     href={`/parent/checkout?studentId=${student.id}`}
                     className="text-primary hover underline"
                   >
-                    View fees for {student.name}
+                    Pay online
                   </a>
                 </div>
               </div>

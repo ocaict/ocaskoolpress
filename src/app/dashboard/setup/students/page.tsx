@@ -2,12 +2,12 @@ import type { Metadata } from 'next'
 
 import { pageTitle } from '@/brand'
 import { Badge, Card, CardHeader } from '@/components/ui/card'
-import { Field, Input } from '@/components/ui/field'
+import { Field, Input, Select } from '@/components/ui/field'
 import { requireAdminTenant } from '@/lib/tenant'
-import { listStudents } from '@/lib/academics'
+import { listClasses, listStudents } from '@/lib/academics'
 
 import { ActionForm } from '../action-form'
-import { addStudentAction } from './actions'
+import { addStudentAction, setStudentClassAction } from './actions'
 
 export const metadata: Metadata = {
   title: pageTitle('Students'),
@@ -15,7 +15,11 @@ export const metadata: Metadata = {
 
 export default async function StudentsPage() {
   const { tenant } = await requireAdminTenant()
-  const students = await listStudents(tenant)
+  const [students, classes] = await Promise.all([listStudents(tenant), listClasses(tenant)])
+
+  const arms = classes.flatMap((classRow) =>
+    classRow.arms.map((arm) => ({ id: arm.id, label: `${classRow.name} ${arm.name}` }))
+  )
 
   return (
     <Card>
@@ -55,12 +59,34 @@ export default async function StudentsPage() {
           </section>
 
           <section>
-            <Field label="Class" htmlFor="studentClass">
+            <Field
+              label="Class arm"
+              htmlFor="studentClassArm"
+              hint="Fee structures are billed per class arm, so this decides who gets an invoice."
+            >
+              <Select id="studentClassArm" name="classArmId" required disabled={arms.length === 0}>
+                <option value="">
+                  {arms.length === 0 ? 'Add a class arm first' : 'Select a class arm'}
+                </option>
+                {arms.map((arm) => (
+                  <option key={arm.id} value={arm.id}>
+                    {arm.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </section>
+
+          <section>
+            <Field
+              label="Guardian phone (optional)"
+              htmlFor="studentGuardianPhone"
+              hint="Siblings share a guardian phone — sibling discounts use it."
+            >
               <Input
-                id="studentClass"
-                name="class"
-                placeholder="e.g. JSS1"
-                required
+                id="studentGuardianPhone"
+                name="guardianPhone"
+                placeholder="e.g. 08031234567"
               />
             </Field>
           </section>
@@ -76,12 +102,56 @@ export default async function StudentsPage() {
             <div className="space-y-3">
               {students.map((student) => (
                 <div key={student.id} className="p-3 rounded-md bg-surface">
-                  <div className="font-medium">
-                    {student.name}
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium">{student.name}</div>
+                      <div className="text-xs text-muted-foreground">{student.email}</div>
+                      {student.guardianPhone ? (
+                        <div className="text-xs text-muted-foreground">
+                          Guardian {student.guardianPhone}
+                        </div>
+                      ) : null}
+                    </div>
+                    <Badge>
+                      {student.classArmName
+                        ? `${student.className ?? ''} ${student.classArmName}`.trim()
+                        : 'No class arm'}
+                    </Badge>
                   </div>
-                  <div className="text-xs text-muted-foreground">
-                    {student.email}
-                  </div>
+
+                  {arms.length > 0 ? (
+                    <ActionForm
+                      action={setStudentClassAction}
+                      submitLabel="Update student"
+                      pendingLabel="Updating"
+                      successText="Class updated."
+                      resetOnSuccess={false}
+                      size="sm"
+                      className="mt-3 flex flex-wrap items-end gap-2 space-y-0"
+                    >
+                      <input type="hidden" name="studentId" value={student.id} />
+                      <Select
+                        name="classArmId"
+                        aria-label={`Class arm for ${student.name}`}
+                        defaultValue={student.classArmId ?? ''}
+                        className="h-9 w-auto min-w-[12rem]"
+                      >
+                        <option value="">Select a class arm</option>
+                        {arms.map((arm) => (
+                          <option key={arm.id} value={arm.id}>
+                            {arm.label}
+                          </option>
+                        ))}
+                      </Select>
+                      <Input
+                        name="guardianPhone"
+                        aria-label={`Guardian phone for ${student.name}`}
+                        defaultValue={student.guardianPhone ?? ''}
+                        placeholder="Guardian phone"
+                        className="h-9 w-auto min-w-[10rem]"
+                      />
+                    </ActionForm>
+                  ) : null}
                 </div>
               ))}
             </div>

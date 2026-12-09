@@ -54,12 +54,17 @@ const feeHeadsBySchool: Record<string, Array<{ name: string; description?: strin
 // Students and parents so invoices and payments can be tested end to end.
 const peopleBySchool: Record<
   string,
-  { students: Array<{ name: string; email: string }>; parents: Array<{ name: string; email: string; phone: string }> }
+  {
+    students: Array<{ name: string; email: string; arm?: string }>
+    parents: Array<{ name: string; email: string; phone: string }>
+  }
 > = {
   greenfield: {
     students: [
       { name: 'Chinedu Okonkwo', email: 'chinedu@greenfield.edu.ng' },
       { name: 'Amaka Eze', email: 'amaka@greenfield.edu.ng' },
+      // In JSS2, so bulk billing for JSS1 has a student it must leave out.
+      { name: 'Ngozi Okafor', email: 'ngozi@greenfield.edu.ng', arm: 'JSS2' },
     ],
     parents: [
       { name: 'Mr. Emeka Okonkwo', email: 'emeka.okonkwo@gmail.com', phone: '08031234567' },
@@ -128,6 +133,40 @@ async function seedFees() {
       console.log(`  ○ Class arm already exists: ${armName}`)
     }
 
+    // 4b. A second arm for Greenfield, so class-scoped billing is testable.
+    let secondArmId: string | null = null
+    if (fixture.slug === 'greenfield') {
+      const [existingSecondClass] = await db
+        .select()
+        .from(classes)
+        .where(and(eq(classes.schoolId, school.id), eq(classes.name, 'JSS2')))
+        .limit(1)
+
+      const secondClassId = existingSecondClass
+        ? existingSecondClass.id
+        : (
+            await db
+              .insert(classes)
+              .values({ schoolId: school.id, name: 'JSS2', level: 2 })
+              .returning()
+          )[0].id
+
+      const [existingSecondArm] = await db
+        .select()
+        .from(classArms)
+        .where(and(eq(classArms.schoolId, school.id), eq(classArms.name, 'JSS2')))
+        .limit(1)
+
+      secondArmId = existingSecondArm
+        ? existingSecondArm.id
+        : (
+            await db
+              .insert(classArms)
+              .values({ schoolId: school.id, classId: secondClassId, name: 'JSS2' })
+              .returning()
+          )[0].id
+    }
+
     // 5. Create academic term
     const [existingTerm] = await db.select().from(academicTerms).where(eq(academicTerms.schoolId, school.id)).limit(1)
     if (!existingTerm) {
@@ -176,6 +215,8 @@ async function seedFees() {
 
     // 8. Students and parents, so the fees page has something to invoice
     for (const student of peopleBySchool[fixture.slug]?.students ?? []) {
+      const studentArmId = student.arm === 'JSS2' ? secondArmId : armId
+
       await db
         .insert(users)
         .values({
@@ -184,8 +225,16 @@ async function seedFees() {
           schoolId: school.id,
           role: 'student',
           isActive: true,
+          classArmId: studentArmId,
         })
         .onConflictDoNothing({ target: users.email })
+
+      // Keep existing rows in step with the seed too.
+      await db
+        .update(users)
+        .set({ classArmId: studentArmId })
+        .where(and(eq(users.email, student.email), eq(users.role, 'student')))
+
       console.log(`  ✅ Student: ${student.name}`)
     }
 
