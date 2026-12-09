@@ -11,6 +11,7 @@ const tabs = [
   { href: '/dashboard/setup/classes', label: 'Classes & arms' },
   { href: '/dashboard/setup/subjects', label: 'Subjects' },
   { href: '/dashboard/setup/grading', label: 'Grading' },
+  { href: '/dashboard/setup/exams', label: 'Exams' },
   { href: '/dashboard/setup/teachers', label: 'Teachers' },
   { href: '/dashboard/setup/students', label: 'Students' },
   { href: '/dashboard/setup/parents', label: 'Parents' },
@@ -28,7 +29,8 @@ export function SetupTabs() {
       className="flex gap-1 overflow-x-auto rounded-xl border border-line bg-surface p-1 shadow-card"
     >
       {tabs.map((tab) => {
-        const active = pathname === tab.href
+        // Nested pages, e.g. an exam's mark sheet, keep their tab lit.
+        const active = pathname === tab.href || pathname.startsWith(`${tab.href}/`)
         return (
           <Link
             key={tab.href}

@@ -29,6 +29,55 @@
       "when": 1796742960764,
       "tag": "0003_fee_categories_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796757961113,
+      "tag": "0004_nappy_the_renegades",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796758856964,
+      "tag": "0005_greedy_anita_blake",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796765888770,
+      "tag": "0006_shallow_rafael_vega",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796772088700,
+      "tag": "0007_tan_secret_warriors",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796777108188,
+      "tag": "0008_mute_hellfire_club",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796777202744,
+      "tag": "0009_abnormal_centennial",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796777608317,
+      "tag": "0010_wandering_thing",
+      "breakpoints": true
     }
   ]
 }

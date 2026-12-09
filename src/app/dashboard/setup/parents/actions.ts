@@ -2,8 +2,10 @@
 
 import { db } from '@/db'
 import { users } from '@/db/schema'
-import { eq, and } from 'drizzle-orm'
+import { eq, and, asc } from 'drizzle-orm'
 import { requireAdminTenant } from '@/lib/tenant'
+import { inSchool } from '@/lib/repository'
+import type { Tenant } from '@/lib/tenant'
 
 import type { SetupState } from '@/app/dashboard/setup/setup-state'
 
@@ -19,9 +21,9 @@ export async function addParentAction(
 ): Promise<SetupState> {
   const { tenant } = await requireAdminTenant()
 
-  const name = read(formData, 'name')
-  const email = read(formData, 'email')
-  const phone = read(formData, 'phone')
+  const name = read(formData, 'name').trim()
+  const email = read(formData, 'email').trim()
+  const phone = read(formData, 'phone').trim().replace(/[\s\-()]/g, '')
 
   const errors: Record<string, string> = {}
 
@@ -36,7 +38,7 @@ export async function addParentAction(
   }
 
   // Nigerian phone validation
-  const phonePattern = /^(\+?234|0)?[789]\d{8}$/i
+  const phonePattern = /^(\+?234|0)?[789]\d{9}$/i
   if (phone && !phonePattern.test(phone)) {
     errors.phone = 'Enter a valid Nigerian phone number (e.g. 08031234567 or +2348031234567).'
   }
@@ -60,10 +62,25 @@ export async function addParentAction(
     id: crypto.randomUUID(),
     name,
     email,
+    phone,
     schoolId: tenant.id,
     role: 'parent' as const,
     isActive: true,
   })
 
   return { errors: {}, ok: true, done: previous.done + 1, message: 'Parent added successfully.' }
+}
+
+/** Parents/guardians belonging to this school. */
+export async function listParents(tenant: Tenant) {
+  return db
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      phone: users.phone,
+    })
+    .from(users)
+    .where(and(inSchool(users, tenant), eq(users.role, 'parent')))
+    .orderBy(asc(users.name))
 }

@@ -8,6 +8,9 @@ import { Button } from '@/components/ui/button'
 import { requireUserTenant } from '@/lib/tenant'
 import { initializePaymentAction, listParentStudents, listUnpaidFeeCategories, listStudentPayments } from '@/app/parent/checkout/actions'
 
+// Reads the session cookie and the tenant, so never prerendered.
+export const dynamic = 'force-dynamic'
+
 export const metadata: Metadata = {
   title: pageTitle('Parent checkout'),
 }

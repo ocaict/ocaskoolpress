@@ -63,7 +63,7 @@ export async function listStudentPayments(
   studentId: string,
   schoolId: string
 ): Promise<{
-  feeCategoryId: string
+  feeCategoryId: string | null
   feeCategoryName: string
   amount: number
   paidAmount: number

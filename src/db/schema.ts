@@ -79,6 +79,8 @@ export const users = pgTable(
     /** Null only for platform super-admins, who belong to no school. */
     schoolId: text('school_id').references(() => schools.id, { onDelete: 'cascade' }),
     role: text('role').$type<Role>().notNull().default('admin'),
+    /** Contact number, stored normalised (e.g. 08031234567). */
+    phone: text('phone'),
     /** Deactivated staff keep their history but cannot sign in. */
     isActive: boolean('is_active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -407,6 +409,419 @@ export const feeCategories = pgTable(
   })
 )
 
+/* ------------------------------------------------------------------------
+ * Phase 5 — Exams and results
+ * ---------------------------------------------------------------------- */
+
+export const exams = pgTable(
+  'exams',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    termId: text('term_id')
+      .notNull()
+      .references(() => academicTerms.id, { onDelete: 'cascade' }),
+    armId: text('arm_id')
+      .notNull()
+      .references(() => classArms.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    startsOn: date('starts_on'),
+    endsOn: date('ends_on'),
+    isPublished: boolean('is_published').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('exams_school_idx').on(table.schoolId),
+    termIdx: index('exams_term_idx').on(table.termId),
+    armIdx: index('exams_arm_idx').on(table.armId),
+  })
+)
+
+export const examSubjects = pgTable(
+  'exam_subjects',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    examId: text('exam_id')
+      .notNull()
+      .references(() => exams.id, { onDelete: 'cascade' }),
+    subjectId: text('subject_id')
+      .notNull()
+      .references(() => subjects.id, { onDelete: 'cascade' }),
+    classSubjectId: text('class_subject_id').references(() => classSubjects.id, {
+      onDelete: 'set null',
+    }),
+    componentIds: jsonb('component_ids').$type<string[]>().notNull().default([]),
+    maxScore: integer('max_score').notNull().default(100),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('exam_subjects_school_idx').on(table.schoolId),
+    examIdx: index('exam_subjects_exam_idx').on(table.examId),
+    subjectIdx: index('exam_subjects_subject_idx').on(table.subjectId),
+    slotKey: uniqueIndex('exam_subjects_slot_key').on(table.examId, table.subjectId),
+  })
+)
+
+export const results = pgTable(
+  'results',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    examSubjectId: text('exam_subject_id')
+      .notNull()
+      .references(() => examSubjects.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    componentId: text('component_id')
+      .notNull()
+      .references(() => examComponents.id, { onDelete: 'cascade' }),
+    score: integer('score'),
+    isExempt: boolean('is_exempt').notNull().default(false),
+    enteredBy: text('entered_by').references(() => users.id, { onDelete: 'set null' }),
+    enteredAt: timestamp('entered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('results_school_idx').on(table.schoolId),
+    examSubjectIdx: index('results_exam_subject_idx').on(table.examSubjectId),
+    studentIdx: index('results_student_idx').on(table.studentId),
+    componentIdx: index('results_component_idx').on(table.componentId),
+    slotKey: uniqueIndex('results_slot_key').on(
+      table.examSubjectId,
+      table.studentId,
+      table.componentId
+    ),
+  })
+)
+
+export const markChangeLog = pgTable(
+  'mark_change_log',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    resultId: text('result_id')
+      .notNull()
+      .references(() => results.id, { onDelete: 'cascade' }),
+    actorId: text('actor_id').references(() => users.id, { onDelete: 'set null' }),
+    oldScore: integer('old_score'),
+    newScore: integer('new_score'),
+    reason: text('reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('mark_change_log_school_idx').on(table.schoolId),
+    resultIdx: index('mark_change_log_result_idx').on(table.resultId),
+  })
+)
+
+export const studentTermSummaries = pgTable(
+  'student_term_summaries',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    examId: text('exam_id')
+      .notNull()
+      .references(() => exams.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    totalScore: integer('total_score').notNull().default(0),
+    totalMax: integer('total_max').notNull().default(0),
+    averagePct: integer('average_pct').notNull().default(0),
+    position: integer('position'),
+    classSize: integer('class_size'),
+    subjectsEntered: integer('subjects_entered').notNull().default(0),
+    subjectsExpected: integer('subjects_expected').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('student_term_summaries_school_idx').on(table.schoolId),
+    examIdx: index('student_term_summaries_exam_idx').on(table.examId),
+    studentIdx: index('student_term_summaries_student_idx').on(table.studentId),
+    slotKey: uniqueIndex('student_term_summaries_slot_key').on(table.examId, table.studentId),
+  })
+)
+
+export const verificationTokens = pgTable(
+  'verification_tokens',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    token: text('token').notNull(),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    examId: text('exam_id')
+      .notNull()
+      .references(() => exams.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+  },
+  (table) => ({
+    schoolIdx: index('verification_tokens_school_idx').on(table.schoolId),
+    tokenKey: uniqueIndex('verification_tokens_token_key').on(table.token),
+    examIdx: index('verification_tokens_exam_idx').on(table.examId),
+  })
+)
+
+export const reportCards = pgTable(
+  'report_cards',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    examId: text('exam_id')
+      .notNull()
+      .references(() => exams.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    teacherComment: text('teacher_comment'),
+    principalComment: text('principal_comment'),
+    isPublished: boolean('is_published').notNull().default(false),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    verificationTokenId: text('verification_token_id').references(
+      () => verificationTokens.id,
+      { onDelete: 'set null' }
+    ),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('report_cards_school_idx').on(table.schoolId),
+    examIdx: index('report_cards_exam_idx').on(table.examId),
+    studentIdx: index('report_cards_student_idx').on(table.studentId),
+    slotKey: uniqueIndex('report_cards_slot_key').on(table.examId, table.studentId),
+  })
+)
+
+/* ------------------------------------------------------------------------
+ * Phase 7 — Fees: heads, structures, invoices
+ *
+ * A fee head is a named charge (Tuition, Bus, Books). A fee structure ties a
+ * set of heads (with amounts) to one class arm and academic term. Invoices
+ * snapshot a structure's items for a single student.
+ *
+ * Every monetary column is an integer in kobo — never a float.
+ * ---------------------------------------------------------------------- */
+
+export const feeHeads = pgTable(
+  'fee_heads',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('fee_heads_school_idx').on(table.schoolId),
+    nameKey: uniqueIndex('fee_heads_name_key').on(table.schoolId, table.name),
+  })
+)
+
+export const feeStructures = pgTable(
+  'fee_structures',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    classArmId: text('class_arm_id')
+      .notNull()
+      .references(() => classArms.id, { onDelete: 'cascade' }),
+    academicTermId: text('academic_term_id')
+      .notNull()
+      .references(() => academicTerms.id, { onDelete: 'cascade' }),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('fee_structures_school_idx').on(table.schoolId),
+    classArmIdx: index('fee_structures_class_arm_idx').on(table.classArmId),
+    termIdx: index('fee_structures_term_idx').on(table.academicTermId),
+    slotKey: uniqueIndex('fee_structures_slot_key').on(
+      table.schoolId,
+      table.classArmId,
+      table.academicTermId
+    ),
+  })
+)
+
+export const feeStructureItems = pgTable(
+  'fee_structure_items',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    feeStructureId: text('fee_structure_id')
+      .notNull()
+      .references(() => feeStructures.id, { onDelete: 'cascade' }),
+    feeHeadId: text('fee_head_id')
+      .notNull()
+      .references(() => feeHeads.id, { onDelete: 'cascade' }),
+    /** Amount in kobo. */
+    amount: integer('amount').notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('fee_structure_items_school_idx').on(table.schoolId),
+    structureIdx: index('fee_structure_items_structure_idx').on(table.feeStructureId),
+    feeHeadIdx: index('fee_structure_items_fee_head_idx').on(table.feeHeadId),
+    slotKey: uniqueIndex('fee_structure_items_slot_key').on(
+      table.feeStructureId,
+      table.feeHeadId
+    ),
+  })
+)
+
+export const invoices = pgTable(
+  'invoices',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    feeStructureId: text('fee_structure_id')
+      .notNull()
+      .references(() => feeStructures.id, { onDelete: 'cascade' }),
+    dueDate: timestamp('due_date', { withTimezone: true }),
+    /** open, paid, void, cancelled */
+    status: text('status').notNull().default('open'),
+    /** Amounts in kobo. */
+    totalAmount: integer('total_amount').notNull().default(0),
+    paidAmount: integer('paid_amount').notNull().default(0),
+    balanceAmount: integer('balance_amount').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('invoices_school_idx').on(table.schoolId),
+    studentIdx: index('invoices_student_idx').on(table.studentId),
+    structureIdx: index('invoices_structure_idx').on(table.feeStructureId),
+    slotKey: uniqueIndex('invoices_slot_key').on(
+      table.schoolId,
+      table.studentId,
+      table.feeStructureId
+    ),
+  })
+)
+
+export const invoiceItems = pgTable(
+  'invoice_items',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    invoiceId: text('invoice_id')
+      .notNull()
+      .references(() => invoices.id, { onDelete: 'cascade' }),
+    feeHeadId: text('fee_head_id')
+      .notNull()
+      .references(() => feeHeads.id, { onDelete: 'cascade' }),
+    description: text('description'),
+    /** Amount in kobo. */
+    amount: integer('amount').notNull(),
+    /** Discount in kobo. */
+    discountAmount: integer('discount_amount').notNull().default(0),
+    discountReason: text('discount_reason'),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('invoice_items_school_idx').on(table.schoolId),
+    invoiceIdx: index('invoice_items_invoice_idx').on(table.invoiceId),
+    feeHeadIdx: index('invoice_items_fee_head_idx').on(table.feeHeadId),
+    slotKey: uniqueIndex('invoice_items_slot_key').on(table.invoiceId, table.feeHeadId),
+  })
+)
+
+export const discounts = pgTable(
+  'discounts',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** percentage, fixed, sibling, term */
+    type: text('type').notNull(),
+    /** Percentage (0-100) or fixed amount in kobo. */
+    value: integer('value').notNull(),
+    /** invoice, invoice_item, student, class, term */
+    appliesTo: text('appliesTo').notNull(),
+    classArmId: text('class_arm_id').references(() => classArms.id, { onDelete: 'set null' }),
+    academicTermId: text('academic_term_id').references(() => academicTerms.id, {
+      onDelete: 'set null',
+    }),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('discounts_school_idx').on(table.schoolId),
+    typeIdx: index('discounts_type_idx').on(table.type),
+    nameKey: uniqueIndex('discounts_name_key').on(table.schoolId, table.name),
+  })
+)
+
 export const payments = pgTable(
   'payments',
   {
@@ -419,9 +834,14 @@ export const payments = pgTable(
     studentId: text('student_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    feeCategoryId: text('fee_category_id')
-      .notNull()
-      .references(() => feeCategories.id, { onDelete: 'cascade' }),
+    /** Null for invoice-based payments (Phase 7 onwards). */
+    feeCategoryId: text('fee_category_id').references(() => feeCategories.id, {
+      onDelete: 'cascade',
+    }),
+    /** Set when the payment is against a single fee head. */
+    feeHeadId: text('fee_head_id').references(() => feeHeads.id, { onDelete: 'set null' }),
+    /** Set when the payment settles an invoice. */
+    invoiceId: text('invoice_id').references(() => invoices.id, { onDelete: 'set null' }),
     amount: integer('amount').notNull(),
     /** Amount paid in kobo */
     paidAmount: integer('paid_amount').notNull().default(0),
@@ -444,6 +864,77 @@ export const payments = pgTable(
     feeCategoryIdx: index('payments_fee_category_idx').on(table.feeCategoryId),
     transactionIdx: uniqueIndex('payments_transaction_idx').on(table.transactionId),
     providerRefIdx: index('payments_provider_ref_idx').on(table.providerRef),
+  })
+)
+
+/** How one payment is split across the invoice items it settles. */
+export const paymentAllocations = pgTable(
+  'paymentAllocations',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    paymentId: text('payment_id')
+      .notNull()
+      .references(() => payments.id, { onDelete: 'cascade' }),
+    invoiceItemId: text('invoice_item_id')
+      .notNull()
+      .references(() => invoiceItems.id, { onDelete: 'cascade' }),
+    /** Amount in kobo. */
+    allocatedAmount: integer('allocated_amount').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('paymentAllocations_school_idx').on(table.schoolId),
+    paymentIdx: index('paymentAllocations_payment_idx').on(table.paymentId),
+    itemIdx: index('paymentAllocations_item_idx').on(table.invoiceItemId),
+    slotKey: uniqueIndex('paymentAllocations_slot_key').on(
+      table.paymentId,
+      table.invoiceItemId
+    ),
+  })
+)
+
+/** A cash/bank receipt. Receipt numbers are sequential per school. */
+export const receipts = pgTable(
+  'receipts',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    paymentId: text('payment_id')
+      .notNull()
+      .references(() => payments.id, { onDelete: 'cascade' }),
+    receiptNumber: text('receipt_number').notNull(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Amount in kobo. */
+    amount: integer('amount').notNull(),
+    currency: text('currency').notNull().default('NGN'),
+    /** cash, bank_transfer, pos, cheque */
+    paymentMethod: text('payment_method').notNull().default('cash'),
+    receivedBy: text('received_by').references(() => users.id, { onDelete: 'set null' }),
+    paymentDate: timestamp('payment_date', { withTimezone: true }).notNull(),
+    description: text('description'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('receipts_school_idx').on(table.schoolId),
+    paymentIdx: index('receipts_payment_idx').on(table.paymentId),
+    studentIdx: index('receipts_student_idx').on(table.studentId),
+    receiptNumberKey: uniqueIndex('receipts_receipt_number_key').on(
+      table.schoolId,
+      table.receiptNumber
+    ),
   })
 )
 

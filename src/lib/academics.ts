@@ -663,3 +663,15 @@ export async function setupCounts(
   }
 }
 
+
+/* ---------------------------------------------------------------- students */
+
+export type StudentRow = typeof users.$inferSelect
+
+export function listStudents(tenant: Tenant) {
+  return db
+    .select({ id: users.id, name: users.name, email: users.email, role: users.role })
+    .from(users)
+    .where(and(inSchool(users, tenant), eq(users.role, 'student')))
+    .orderBy(asc(users.name))
+}

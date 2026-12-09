@@ -240,9 +240,9 @@ export async function saveSchoolSettingsAction(
     errors.address = 'Address is too short.'
   }
 
-  const phone = read(formData, 'phone').trim()
+  const phone = read(formData, 'phone').trim().replace(/[\s\-()]/g, '')
   if (phone.length > 0) {
-    const phonePattern = /^(\+?234|0)?[789]\d{8}$/i
+    const phonePattern = /^(\+?234|0)?[789]\d{9}$/i
     if (!phonePattern.test(phone)) {
       errors.phone = 'Enter a valid Nigerian phone number (e.g. 08031234567 or +2348031234567).'
     }

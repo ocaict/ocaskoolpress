@@ -4,6 +4,7 @@ import { pageTitle } from '@/brand'
 import { Badge, Card, CardHeader } from '@/components/ui/card'
 import { Field, Input } from '@/components/ui/field'
 import { requireAdminTenant } from '@/lib/tenant'
+import { listStudents } from '@/lib/academics'
 
 import { ActionForm } from '../action-form'
 import { addStudentAction } from './actions'
@@ -14,6 +15,7 @@ export const metadata: Metadata = {
 
 export default async function StudentsPage() {
   const { tenant } = await requireAdminTenant()
+  const students = await listStudents(tenant)
 
   return (
     <Card>
@@ -64,13 +66,27 @@ export default async function StudentsPage() {
           </section>
         </ActionForm>
 
-        {/* Student list placeholder */}
+        {/* Student list */}
         <div className="mt-6 pt-6 border-t">
-          <p className="text-sm text-muted-foreground">
-            Student listing — pattern follows teachers page (listTeachingStaff adaptation).
-          </p>
-        </div>
-      </div>
+          {students.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No students added yet. Add your first student using the form above.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {students.map((student) => (
+                <div key={student.id} className="p-3 rounded-md bg-surface">
+                  <div className="font-medium">
+                    {student.name}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {student.email}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>      </div>
     </Card>
   )
 }

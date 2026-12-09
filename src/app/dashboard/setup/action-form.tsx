@@ -1,6 +1,7 @@
 'use client'
 
 import { useActionState, useEffect, useRef } from 'react'
+import { useRouter } from 'next/navigation'
 import { Check, Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -42,10 +43,15 @@ export function ActionForm({
 }: ActionFormProps) {
   const [state, formAction, pending] = useActionState(action, initialSetupState)
   const formRef = useRef<HTMLFormElement>(null)
+  const router = useRouter()
 
   useEffect(() => {
-    if (state.done > 0 && resetOnSuccess) formRef.current?.reset()
-  }, [state.done, resetOnSuccess])
+    if (state.done === 0) return
+    if (resetOnSuccess) formRef.current?.reset()
+    // The action wrote to the database; re-fetch the server-rendered lists so
+    // the new row appears without a manual reload.
+    router.refresh()
+  }, [state.done, resetOnSuccess, router])
 
   const errors = Object.entries(state.errors)
 
