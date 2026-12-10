@@ -99,7 +99,7 @@ export async function listTeacherArmIdsFn(tenant: Tenant, teacherId: string): Pr
 
 /** Admins see every arm; a teacher only the arms they are assigned to. */
 async function canWriteExamArm(
-  user: { id: string; role: string | null | undefined },
+  user: { id: string; role?: string | null | undefined },
   tenant: Tenant,
   armId: string
 ): Promise<boolean> {
@@ -293,6 +293,11 @@ const examSubjectId = formData.get('examSubjectId') as string
     .where(and(eq(examSubjects.id, examSubjectId), eq(examSubjects.schoolId, tenant.id)))
     .limit(1)
   if (!examSub) errors.examSubjectId = 'Invalid exam subject.'
+
+  // A teacher may only enter marks for arms they actually teach
+  if (!errors.examSubjectId && !(await canWriteExamArm(user, tenant, examSub.armId))) {
+    errors.examSubjectId = 'You are not assigned to teach this class arm.'
+  }
 
   // Verify student belongs to this school AND to the exam's class arm
   const [student] = await db
@@ -536,6 +541,11 @@ export async function saveMarkCellAction(input: {
     .where(and(eq(examSubjects.id, input.examSubjectId), eq(examSubjects.schoolId, tenant.id)))
     .limit(1)
   if (!examSub) return { ok: false, message: 'That subject is not part of this exam.' }
+
+  // A teacher may only enter marks for arms they actually teach
+  if (!(await canWriteExamArm(user, tenant, examSub.armId))) {
+    return { ok: false, message: 'You are not assigned to teach this class arm.' }
+  }
 
   const [student] = await db
     .select({ id: users.id })
