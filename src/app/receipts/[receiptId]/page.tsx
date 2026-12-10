@@ -3,7 +3,8 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
 import { pageTitle } from '@/brand'
-import { requireAdminTenant } from '@/lib/tenant'
+import { requireUserTenant } from '@/lib/tenant'
+import { isGuardianOfStudent } from '@/lib/guardians'
 
 import { getReceipt } from '@/app/dashboard/setup/fees/actions'
 import { PrintButton } from './print-button'
@@ -38,10 +39,16 @@ export default async function ReceiptPage({
   params: Promise<{ receiptId: string }>
 }) {
   const { receiptId } = await params
-  const { tenant } = await requireAdminTenant()
+  const { user, tenant } = await requireUserTenant()
   const receipt = await getReceipt(tenant, receiptId)
 
   if (!receipt) notFound()
+
+  const isAdmin = user.role === 'admin' || user.role === 'super_admin'
+  const isParent = user.role === 'parent'
+  if (!isAdmin && !(isParent && (await isGuardianOfStudent(tenant, user.id, receipt.studentId)))) {
+    notFound()
+  }
 
   const schoolAddress =
     typeof tenant.settings?.address === 'string' ? tenant.settings.address : null
@@ -60,10 +67,10 @@ export default async function ReceiptPage({
       <div className="mx-auto w-full max-w-2xl space-y-4">
         <div className="flex items-center justify-between gap-3 print:hidden">
           <Link
-            href="/dashboard/setup/fees"
+            href={isAdmin ? '/dashboard/setup/fees' : '/parent/fees'}
             className="text-[13px] font-medium text-muted hover:text-ink"
           >
-            ← Back to fees
+            ← Back to {isAdmin ? 'fees' : 'school fees'}
           </Link>
           <PrintButton />
         </div>

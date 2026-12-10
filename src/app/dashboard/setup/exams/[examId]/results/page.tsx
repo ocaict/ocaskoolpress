@@ -1,14 +1,14 @@
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
 import { db } from '@/db'
-import { eq, and, asc } from 'drizzle-orm'
+import { eq, and, asc, inArray } from 'drizzle-orm'
 import { users, results, examComponents, studentTermSummaries, reportCards } from '@/db/schema'
 
 import { pageTitle } from '@/brand'
 import { Card, CardHeader } from '@/components/ui/card'
-import { requireAdminTenant } from '@/lib/tenant'
+import { requireAcademicTenant } from '@/lib/tenant'
 import { getGradingScheme } from '@/lib/academics'
-import { getExamDetailFn, listExamSubjectsFn } from '@/app/dashboard/setup/exams/actions'
+import { getExamDetailFn, listExamSubjectsFn, listTeacherArmIdsFn } from '@/app/dashboard/setup/exams/actions'
 import { computeClassResult, overallRemarkFn } from '@/lib/results'
 
 export const metadata: Metadata = {
@@ -22,11 +22,17 @@ export default async function ExamResultsPage({
   params: Promise<{ examId: string }>
   searchParams: Promise<{ subject?: string }>
 }) {
-  const { tenant } = await requireAdminTenant()
+  const { user, tenant } = await requireAcademicTenant()
 
   const { examId } = await params
   const exam = await getExamDetailFn(examId, tenant)
   if (!exam) notFound()
+
+  // A teacher may only read results for an arm they teach.
+  if (user.role === 'teacher') {
+    const arms = await listTeacherArmIdsFn(tenant, user.id)
+    if (!arms.includes(exam.armId)) notFound()
+  }
 
   const examSubjects = await listExamSubjectsFn(examId, tenant)
   if (examSubjects.length === 0) {
@@ -42,11 +48,17 @@ export default async function ExamResultsPage({
     )
   }
 
-  // Get all students in the school
+  // Only the students sitting this exam: the exam is tied to one class arm.
   const allStudents = await db
     .select({ id: users.id, name: users.name })
     .from(users)
-    .where(and(eq(users.schoolId, tenant.id), eq(users.role, 'student')))
+    .where(
+      and(
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'student'),
+        eq(users.classArmId, exam.armId)
+      )
+    )
     .orderBy(asc(users.name))
 
   // Get grading scheme (components + bands)
@@ -54,45 +66,57 @@ export default async function ExamResultsPage({
   const components = gradingScheme.components
   const bands = gradingScheme.bands
 
-  // Get marks for the first exam subject (default to first)
   const { subject: selectedSubjectId } = await searchParams
   const actualSubjectId = selectedSubjectId ?? examSubjects[0]?.id
 
-  // Get marks for this exam subject across all students
-  const markRows = await db
-    .select({
-      studentId: results.studentId,
-      componentId: results.componentId,
-      score: results.score,
-      isExempt: results.isExempt,
-    })
-    .from(results)
-    .where(and(eq(results.examSubjectId, actualSubjectId), eq(results.schoolId, tenant.id)))
+  // Load marks for every subject in the exam, not only the selected tab.
+  // The tab is a navigational highlight; totals and positions always span the
+  // whole exam.
+  const allSubjectIds = examSubjects.map((subject) => subject.id)
+  const markRows =
+    allSubjectIds.length > 0
+      ? await db
+          .select({
+            examSubjectId: results.examSubjectId,
+            studentId: results.studentId,
+            componentId: results.componentId,
+            score: results.score,
+            isExempt: results.isExempt,
+          })
+          .from(results)
+          .where(
+            and(
+              eq(results.schoolId, tenant.id),
+              inArray(results.examSubjectId, allSubjectIds)
+            )
+          )
+      : []
 
-  // Group by student
-  const studentMarks = new Map<string, Map<string, { score: number | null; isExempt: boolean }>>()
+  // examSubjectId → studentId → componentId → { score, isExempt }
+  const marksBySubject = new Map<
+    string,
+    Map<string, Map<string, { score: number | null; isExempt: boolean }>>
+  >()
   for (const mark of markRows) {
-    if (!studentMarks.has(mark.studentId)) {
-      studentMarks.set(mark.studentId, new Map())
+    let byStudent = marksBySubject.get(mark.examSubjectId)
+    if (!byStudent) {
+      byStudent = new Map()
+      marksBySubject.set(mark.examSubjectId, byStudent)
     }
-    studentMarks.get(mark.studentId)!.set(mark.componentId, {
-      score: mark.score,
-      isExempt: mark.isExempt,
-    })
+    let byComponent = byStudent.get(mark.studentId)
+    if (!byComponent) {
+      byComponent = new Map()
+      byStudent.set(mark.studentId, byComponent)
+    }
+    byComponent.set(mark.componentId, { score: mark.score, isExempt: mark.isExempt })
   }
-
-  // Get the exam subject details
-  const examSubject = examSubjects.find((es) => es.id === actualSubjectId)
-
-  // Compute results for all subjects
-  const marksBySubject = new Map<string, Map<string, Map<string, { score: number | null; isExempt: boolean }>>>()
-  marksBySubject.set(actualSubjectId, studentMarks)
 
   const classResult = computeClassResult(
     examSubjects.map((es) => ({ id: es.id, subjectName: es.subject, componentIds: es.componentIds })),
     components,
     marksBySubject,
-    allStudents
+    allStudents,
+    bands
   )
 
   return (
@@ -199,7 +223,7 @@ export default async function ExamResultsPage({
         {/* Grading key */}
         <div className="mt-4 text-xs text-muted-foreground">
           <strong>Grading key:</strong>{' '}
-          {bands
+          {[...bands]
             .sort((a, b) => b.minScore - a.minScore)
             .map((b) => `${b.label}: ${b.minScore}–${b.maxScore}`)
             .join(', ')}

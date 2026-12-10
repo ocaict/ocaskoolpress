@@ -1,16 +1,16 @@
 import { NextResponse } from 'next/server'
-import { headers } from 'next/headers'
 
 import { db } from '@/db'
-import { payments, feeCategories, schools } from '@/db/schema'
+import { payments, feeCategories, users } from '@/db/schema'
 import { and, eq } from 'drizzle-orm'
-import { requireUserTenant } from '@/lib/tenant'
+import { requireParentTenant } from '@/lib/tenant'
 import { getPaymentProvider } from '@/lib/payments'
 import { ownedBySchool } from '@/lib/repository'
+import { isGuardianOfStudent } from '@/lib/guardians'
 
 export async function POST(request: Request) {
   try {
-    const { user, tenant } = await requireUserTenant()
+    const { user, tenant } = await requireParentTenant()
 
     const body = await request.json()
     const { studentId, feeCategoryId, amount } = body
@@ -20,6 +20,10 @@ export async function POST(request: Request) {
         { error: 'Missing required fields: studentId, feeCategoryId, amount' },
         { status: 400 }
       )
+    }
+
+    if (!(await isGuardianOfStudent(tenant, user.id, studentId))) {
+      return NextResponse.json({ error: 'Student not linked to your account' }, { status: 404 })
     }
 
     // Verify fee category belongs to this school
@@ -35,13 +39,19 @@ export async function POST(request: Request) {
 
     // Verify student belongs to this school
     const [student] = await db
-      .select({ id: schools.id })
-      .from(schools)
-      .where(eq(schools.id, tenant.id))
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.id, studentId),
+          eq(users.schoolId, tenant.id),
+          eq(users.role, 'student')
+        )
+      )
       .limit(1)
 
     if (!student) {
-      return NextResponse.json({ error: 'Invalid tenant' }, { status: 404 })
+      return NextResponse.json({ error: 'Invalid student' }, { status: 404 })
     }
 
     const reference = `pay_${tenant.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`

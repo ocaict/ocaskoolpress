@@ -3,7 +3,7 @@ import type { Metadata } from 'next'
 import { pageTitle } from '@/brand'
 import { Badge, Card, CardHeader } from '@/components/ui/card'
 import { Field, Input } from '@/components/ui/field'
-import { requireUserTenant } from '@/lib/tenant'
+import { requireParentTenant } from '@/lib/tenant'
 import { listParentStudents } from '@/app/parent/checkout/actions'
 
 export const dynamic = 'force-dynamic'
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 }
 
 export default async function StudentsPage() {
-  const { tenant } = await requireUserTenant()
+  const { tenant } = await requireParentTenant()
   const students = await listParentStudents()
 
   return (

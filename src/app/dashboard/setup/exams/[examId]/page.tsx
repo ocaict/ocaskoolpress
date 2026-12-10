@@ -3,9 +3,9 @@ import type { Metadata } from 'next'
 
 import { pageTitle } from '@/brand'
 import { Card, CardHeader } from '@/components/ui/card'
-import { requireAdminTenant } from '@/lib/tenant'
+import { requireAcademicTenant } from '@/lib/tenant'
 import { listTerms, listClasses } from '@/lib/academics'
-import { getExamDetailFn, listExamSubjectsFn, getMarkGridFn, listMarkProgressFn } from '@/app/dashboard/setup/exams/actions'
+import { getExamDetailFn, listExamSubjectsFn, getMarkGridFn, listMarkProgressFn, listTeacherArmIdsFn } from '@/app/dashboard/setup/exams/actions'
 import { MarkGrid } from '@/app/dashboard/setup/exams/[examId]/mark-grid'
 
 export const metadata: Metadata = {
@@ -19,11 +19,17 @@ export default async function ExamsDetailPage({
   params: Promise<{ examId: string }>
   searchParams: Promise<{ subject?: string }>
 }) {
-  const { tenant } = await requireAdminTenant()
+  const { user, tenant } = await requireAcademicTenant()
 
   const { examId } = await params
   const exam = await getExamDetailFn(examId, tenant)
   if (!exam) notFound()
+
+  // A teacher may only open an arm they actually teach.
+  if (user.role === 'teacher') {
+    const arms = await listTeacherArmIdsFn(tenant, user.id)
+    if (!arms.includes(exam.armId)) notFound()
+  }
 
   const terms = await listTerms(tenant)
   const classes = await listClasses(tenant)

@@ -42,6 +42,16 @@ export const auth = betterAuth({
   }),
   secret: process.env.BETTER_AUTH_SECRET ?? DEV_SECRET,
   baseURL: process.env.BETTER_AUTH_URL,
+  // Local dev is often reached on a different port (3000 vs 3003) or over the
+  // LAN IP. Trust those origins so a port mismatch does not fail sign-in with
+  // "Invalid origin". Production should set BETTER_AUTH_TRUSTED_ORIGINS.
+  trustedOrigins: [
+    ...(process.env.BETTER_AUTH_TRUSTED_ORIGINS?.split(',').map((o) => o.trim()).filter(Boolean) ?? []),
+    'http://localhost:3000',
+    'http://localhost:3003',
+    'http://127.0.0.1:3000',
+    'http://127.0.0.1:3003',
+  ],
   emailAndPassword: {
     enabled: true,
     // No mailbox yet. Turned on in the notifications phase.

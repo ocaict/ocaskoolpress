@@ -2,8 +2,8 @@
 
 import { db } from '@/db'
 import { exams, examSubjects, results, markChangeLog, users, classArms, academicTerms, subjects, examComponents, classes, classSubjects } from '@/db/schema'
-import { and, eq, sql, desc, asc } from 'drizzle-orm'
-import { requireUserTenant } from '@/lib/tenant'
+import { and, eq, sql, desc, asc, inArray } from 'drizzle-orm'
+import { requireAcademicTenant, requireAdminTenant } from '@/lib/tenant'
 import { ownedBySchool } from '@/lib/repository'
 import type { Tenant } from '@/lib/tenant'
 import { getGradingScheme } from '@/lib/academics'
@@ -16,7 +16,7 @@ export async function createExamAction(
   previous: SetupState,
   formData: FormData
 ): Promise<SetupState> {
-  const { tenant } = await requireUserTenant()
+  const { tenant } = await requireAdminTenant()
 
   const name = formData.get('name') as string
   const termId = formData.get('termId') as string
@@ -81,10 +81,51 @@ export async function createExamAction(
 
 /* ------------------------ List Exams For Teacher ------------------------ */
 
-export async function listExamsForTeacherFn(tenant: Tenant, armId?: string) {
-  const where = armId
-    ? and(eq(exams.armId, armId), eq(exams.schoolId, tenant.id))
-    : eq(exams.schoolId, tenant.id)
+/** Arms a teacher is responsible for: their class-teacher arm or any subject. */
+export async function listTeacherArmIdsFn(tenant: Tenant, teacherId: string): Promise<string[]> {
+  const [classArmRows, subjectRows] = await Promise.all([
+    db
+      .select({ id: classArms.id })
+      .from(classArms)
+      .where(and(eq(classArms.schoolId, tenant.id), eq(classArms.classTeacherId, teacherId))),
+    db
+      .select({ id: classSubjects.armId })
+      .from(classSubjects)
+      .where(and(eq(classSubjects.schoolId, tenant.id), eq(classSubjects.teacherId, teacherId))),
+  ])
+
+  return [...new Set([...classArmRows, ...subjectRows].map((row) => row.id))]
+}
+
+/** Admins see every arm; a teacher only the arms they are assigned to. */
+async function canWriteExamArm(
+  user: { id: string; role: string | null | undefined },
+  tenant: Tenant,
+  armId: string
+): Promise<boolean> {
+  if (user.role !== 'teacher') return true
+  const arms = await listTeacherArmIdsFn(tenant, user.id)
+  return arms.includes(armId)
+}
+
+export async function listExamsForTeacherFn(
+  tenant: Tenant,
+  armId?: string
+) {
+  const { user } = await requireAcademicTenant()
+
+  // A teacher sees the exams for arms they teach — never the whole school.
+  let teachingArms: string[] | null = null
+  if (user.role === 'teacher') {
+    teachingArms = await listTeacherArmIdsFn(tenant, user.id)
+    if (teachingArms.length === 0) return []
+  }
+
+  const where = and(
+    eq(exams.schoolId, tenant.id),
+    armId ? eq(exams.armId, armId) : undefined,
+    teachingArms ? inArray(exams.armId, teachingArms) : undefined
+  )
 
   return db
     .select({
@@ -113,12 +154,16 @@ export async function createExamSubjectAction(
   previous: SetupState,
   formData: FormData
 ): Promise<SetupState> {
-  const { tenant } = await requireUserTenant()
+  const { tenant } = await requireAdminTenant()
 
   const examId = formData.get('examId') as string
   const subjectId = formData.get('subjectId') as string
   const classSubjectId = formData.get('classSubjectId') as string | null
-  const componentIdsStr = formData.get('componentIds') as string | null
+  // The form renders one checkbox per component with the same name. In a
+  // normal browser submission that is a repeated field, not a JSON string.
+  const selectedComponents = formData
+    .getAll('componentIds')
+    .filter((value): value is string => typeof value === 'string' && value.length > 0)
 
   const errors: Record<string, string> = {}
 
@@ -151,17 +196,22 @@ export async function createExamSubjectAction(
     if (!cs) errors.classSubjectId = 'Invalid class subject.'
   }
 
-  // Parse component IDs
+  // Every chosen component must belong to this school. Unknown ids are
+  // rejected rather than silently ignored: a cross-tenant id is a bad request.
   let componentIds: string[] = []
-  if (componentIdsStr) {
-    try {
-      componentIds = JSON.parse(componentIdsStr as string)
-      if (!Array.isArray(componentIds)) {
-        errors.componentIds = 'Component IDs must be a JSON array.'
-        componentIds = []
-      }
-    } catch {
-      errors.componentIds = 'Invalid JSON for component IDs.'
+  if (selectedComponents.length > 0) {
+    componentIds = [...new Set(selectedComponents)]
+    const validComponents = await db
+      .select({ id: examComponents.id })
+      .from(examComponents)
+      .where(
+        and(
+          eq(examComponents.schoolId, tenant.id),
+          inArray(examComponents.id, componentIds)
+        )
+      )
+    if (validComponents.length !== componentIds.length) {
+      errors.componentIds = 'One or more selected components are invalid for this school.'
       componentIds = []
     }
   }
@@ -222,7 +272,7 @@ export async function enterMarkAction(
   previous: SetupState,
   formData: FormData
 ): Promise<SetupState> {
-  const { tenant } = await requireUserTenant()
+  const { user, tenant } = await requireAcademicTenant()
 
 const examSubjectId = formData.get('examSubjectId') as string
   const studentId = formData.get('studentId') as string
@@ -235,21 +285,29 @@ const examSubjectId = formData.get('examSubjectId') as string
   if (!studentId) errors.studentId = 'Select a student.'
   if (!componentId) errors.componentId = 'Select a component.'
 
-  // Verify exam subject belongs to this school, and read its cap
+  // Verify exam subject belongs to this school, and read its cap + arm
   const [examSub] = await db
-    .select({ id: examSubjects.id, maxScore: examSubjects.maxScore })
+    .select({ id: examSubjects.id, maxScore: examSubjects.maxScore, armId: exams.armId })
     .from(examSubjects)
+    .innerJoin(exams, eq(exams.id, examSubjects.examId))
     .where(and(eq(examSubjects.id, examSubjectId), eq(examSubjects.schoolId, tenant.id)))
     .limit(1)
   if (!examSub) errors.examSubjectId = 'Invalid exam subject.'
 
-  // Verify student belongs to this school
+  // Verify student belongs to this school AND to the exam's class arm
   const [student] = await db
     .select({ id: users.id, name: users.name })
     .from(users)
-    .where(and(eq(users.id, studentId), eq(users.schoolId, tenant.id), eq(users.role, 'student')))
+    .where(
+      and(
+        eq(users.id, studentId),
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'student'),
+        examSub ? eq(users.classArmId, examSub.armId) : sql`false`
+      )
+    )
     .limit(1)
-  if (!student) errors.studentId = 'Invalid student.'
+  if (!student) errors.studentId = 'That student is not in this exam’s class.'
 
   // Verify component belongs to this school
   const [component] = await db
@@ -297,7 +355,7 @@ const examSubjectId = formData.get('examSubjectId') as string
         score,
         enteredAt: new Date(),
         updatedAt: new Date(),
-        enteredBy: tenant.id,
+        enteredBy: user.id,
         isExempt: formData.get('isExempt') === 'on',
       })
       .where(eq(results.id, existing.id))
@@ -306,7 +364,7 @@ const examSubjectId = formData.get('examSubjectId') as string
     // Write to audit log
     await db.insert(markChangeLog).values(ownedBySchool(tenant, {
       resultId: updated.id,
-      actorId: tenant.id,
+      actorId: user.id,
       oldScore: existing.score,
       newScore: updated.score,
       reason: 'Mark entered via UI',
@@ -323,7 +381,7 @@ const examSubjectId = formData.get('examSubjectId') as string
         componentId,
         score,
         isExempt: formData.get('isExempt') === 'on',
-        enteredBy: tenant.id,
+        enteredBy: user.id,
         enteredAt: new Date(),
       }))
       .returning({ id: results.id, score: results.score, isExempt: results.isExempt })
@@ -331,7 +389,7 @@ const examSubjectId = formData.get('examSubjectId') as string
     // Write to audit log
     await db.insert(markChangeLog).values(ownedBySchool(tenant, {
       resultId: created.id,
-      actorId: tenant.id,
+      actorId: user.id,
       oldScore: null,
       newScore: created.score,
       reason: 'Mark entered via UI',
@@ -357,6 +415,9 @@ export type MarkGridData = {
 
 /** One exam, its arm, its term and the subjects already added to it. */
 export async function getExamDetailFn(examId: string, tenant: Tenant) {
+  const { tenant: authed } = await requireAcademicTenant()
+  if (authed.id !== tenant.id) return null
+
   const [exam] = await db
     .select({
       id: exams.id,
@@ -394,9 +455,11 @@ export async function getMarkGridFn(
       componentIds: examSubjects.componentIds,
       maxScore: examSubjects.maxScore,
       subjectName: subjects.name,
+      armId: exams.armId,
     })
     .from(examSubjects)
     .innerJoin(subjects, eq(subjects.id, examSubjects.subjectId))
+    .innerJoin(exams, eq(exams.id, examSubjects.examId))
     .where(and(eq(examSubjects.id, examSubjectId), eq(examSubjects.schoolId, tenant.id)))
     .limit(1)
 
@@ -414,7 +477,13 @@ export async function getMarkGridFn(
     db
       .select({ id: users.id, name: users.name })
       .from(users)
-      .where(and(eq(users.schoolId, tenant.id), eq(users.role, 'student')))
+      .where(
+        and(
+          eq(users.schoolId, tenant.id),
+          eq(users.role, 'student'),
+          eq(users.classArmId, examSub.armId)
+        )
+      )
       .orderBy(asc(users.name)),
     db
       .select({
@@ -446,8 +515,8 @@ export async function getMarkGridFn(
 /**
  * Save one cell of the grid.
  *
- * `score === null` means "no exam" (exempt): the row keeps existing so the
- * teacher's intent survives a reload, but nothing counts towards totals.
+ * `isExempt` is explicit: a null score with `isExempt: false` clears the cell
+ * back to "not entered"; a null score with `isExempt: true` records "no exam".
  * Called straight from the client grid, so it returns a plain result rather
  * than a `SetupState`.
  */
@@ -458,11 +527,12 @@ export async function saveMarkCellAction(input: {
   score: number | null
   isExempt?: boolean
 }): Promise<{ ok: boolean; message?: string }> {
-  const { tenant } = await requireUserTenant()
+  const { user, tenant } = await requireAcademicTenant()
 
   const [examSub] = await db
-    .select({ id: examSubjects.id, maxScore: examSubjects.maxScore })
+    .select({ id: examSubjects.id, maxScore: examSubjects.maxScore, armId: exams.armId })
     .from(examSubjects)
+    .innerJoin(exams, eq(exams.id, examSubjects.examId))
     .where(and(eq(examSubjects.id, input.examSubjectId), eq(examSubjects.schoolId, tenant.id)))
     .limit(1)
   if (!examSub) return { ok: false, message: 'That subject is not part of this exam.' }
@@ -470,9 +540,16 @@ export async function saveMarkCellAction(input: {
   const [student] = await db
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.id, input.studentId), eq(users.schoolId, tenant.id), eq(users.role, 'student')))
+    .where(
+      and(
+        eq(users.id, input.studentId),
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'student'),
+        eq(users.classArmId, examSub.armId)
+      )
+    )
     .limit(1)
-  if (!student) return { ok: false, message: 'That student is not in this school.' }
+  if (!student) return { ok: false, message: 'That student is not in this exam’s class.' }
 
   const [component] = await db
     .select({ id: examComponents.id, weight: examComponents.weight })
@@ -482,17 +559,16 @@ export async function saveMarkCellAction(input: {
   if (!component) return { ok: false, message: 'That component is not in this school.' }
 
   const cap = component.weight
-  // A null score and the exempt flag both mean "no exam"; either one is enough.
-  const isExempt = input.isExempt === true || input.score === null
+  const isExempt = input.isExempt === true
   const typed = input.score
 
-  if (!isExempt) {
-    if (typed === null || !Number.isInteger(typed) || typed < 0 || typed > cap) {
+  if (!isExempt && typed !== null) {
+    if (!Number.isInteger(typed) || typed < 0 || typed > cap) {
       return { ok: false, message: `Score must be between 0 and ${cap}.` }
     }
   }
 
-  const score = isExempt ? null : typed
+  const score = isExempt || typed === null ? null : typed
 
   const [existing] = await db
     .select({ id: results.id, score: results.score, isExempt: results.isExempt })
@@ -513,12 +589,12 @@ export async function saveMarkCellAction(input: {
   if (existing) {
     await db
       .update(results)
-      .set({ score, isExempt, enteredAt: new Date(), updatedAt: new Date(), enteredBy: tenant.id })
+      .set({ score, isExempt, enteredAt: new Date(), updatedAt: new Date(), enteredBy: user.id })
       .where(eq(results.id, existing.id))
 
     await db.insert(markChangeLog).values(ownedBySchool(tenant, {
       resultId: existing.id,
-      actorId: tenant.id,
+      actorId: user.id,
       oldScore: existing.score,
       newScore: score,
       reason: isExempt ? 'Marked as no exam' : 'Mark edited',
@@ -535,14 +611,14 @@ export async function saveMarkCellAction(input: {
       componentId: input.componentId,
       score,
       isExempt,
-      enteredBy: tenant.id,
+      enteredBy: user.id,
       enteredAt: new Date(),
     }))
     .returning({ id: results.id })
 
   await db.insert(markChangeLog).values(ownedBySchool(tenant, {
     resultId: created.id,
-    actorId: tenant.id,
+    actorId: user.id,
     oldScore: null,
     newScore: score,
     reason: isExempt ? 'Marked as no exam' : 'Mark entered',
@@ -558,7 +634,7 @@ export async function bulkFillColumnAction(input: {
   studentIds: string[]
   score: number | null
 }): Promise<{ ok: boolean; message?: string; saved: number }> {
-  const { tenant } = await requireUserTenant()
+  const { tenant } = await requireAcademicTenant()
 
   const [component] = await db
     .select({ id: examComponents.id, weight: examComponents.weight })
@@ -593,6 +669,7 @@ export async function bulkFillColumnAction(input: {
 export type ProgressRow = {
   examId: string
   examName: string
+  armId: string
   className: string
   armName: string
   session: string
@@ -608,6 +685,7 @@ export async function listMarkProgressFn(tenant: Tenant): Promise<ProgressRow[]>
     .select({
       examId: exams.id,
       examName: exams.name,
+      armId: exams.armId,
       className: classes.name,
       armName: classArms.name,
       session: academicTerms.session,
@@ -622,7 +700,7 @@ export async function listMarkProgressFn(tenant: Tenant): Promise<ProgressRow[]>
 
   const [studentRows, subjectRows, componentRows, markRows] = await Promise.all([
     db
-      .select({ id: users.id })
+      .select({ id: users.id, classArmId: users.classArmId })
       .from(users)
       .where(and(eq(users.schoolId, tenant.id), eq(users.role, 'student'))),
     db
@@ -634,18 +712,22 @@ export async function listMarkProgressFn(tenant: Tenant): Promise<ProgressRow[]>
       .from(examComponents)
       .where(eq(examComponents.schoolId, tenant.id)),
     db
-      .select({ examSubjectId: results.examSubjectId })
+      .select({ examSubjectId: results.examSubjectId, studentId: results.studentId })
       .from(results)
       .where(and(eq(results.schoolId, tenant.id), sql`${results.score} is not null`)),
   ])
 
-  const studentCount = studentRows.length
   const schoolComponentCount = componentRows.length
 
   return rows.map((row) => {
     const subjects = subjectRows.filter((subject) => subject.examId === row.examId)
     const subjectIds = new Set(subjects.map((subject) => subject.id))
-    const entered = markRows.filter((mark) => subjectIds.has(mark.examSubjectId)).length
+    const armStudents = new Set(
+      studentRows.filter((student) => student.classArmId === row.armId).map((student) => student.id)
+    )
+    const entered = markRows.filter(
+      (mark) => subjectIds.has(mark.examSubjectId) && armStudents.has(mark.studentId)
+    ).length
 
     // A subject with its own component list is expected to fill only those;
     // one added without a list falls back to the school's whole scheme.
@@ -659,7 +741,7 @@ export async function listMarkProgressFn(tenant: Tenant): Promise<ProgressRow[]>
       ...row,
       subjects: subjects.length,
       entered,
-      expected: cells * studentCount,
+      expected: cells * armStudents.size,
     }
   })
 }
@@ -671,7 +753,7 @@ export async function publishExamAction(
   examId: string,
   publish: boolean
 ): Promise<{ ok: boolean; message?: string }> {
-  const { tenant } = await requireUserTenant()
+  const { tenant } = await requireAdminTenant()
 
   const [exam] = await db
     .select({ id: exams.id })

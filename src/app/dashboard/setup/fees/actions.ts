@@ -2062,6 +2062,7 @@ const actorUsers = alias(users, 'actors')
 export type ReceiptRow = {
   id: string
   receiptNumber: string
+  studentId: string
   studentName: string
   amount: number
   paymentMethod: string
@@ -2078,6 +2079,7 @@ export async function listReceipts(tenant: Tenant, limit = 25): Promise<ReceiptR
     .select({
       id: receipts.id,
       receiptNumber: receipts.receiptNumber,
+      studentId: receipts.studentId,
       studentName: studentUsers.name,
       amount: receipts.amount,
       paymentMethod: receipts.paymentMethod,
@@ -2105,6 +2107,7 @@ export async function getReceipt(
     .select({
       id: receipts.id,
       receiptNumber: receipts.receiptNumber,
+      studentId: receipts.studentId,
       studentName: studentUsers.name,
       studentEmail: studentUsers.email,
       amount: receipts.amount,

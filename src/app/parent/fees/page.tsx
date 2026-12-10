@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 
 import { pageTitle } from '@/brand'
 import { Badge, Card, CardHeader } from '@/components/ui/card'
-import { requireUserTenant } from '@/lib/tenant'
+import { requireParentTenant } from '@/lib/tenant'
 
 import { listFeeAccounts } from './actions'
 
@@ -38,7 +38,7 @@ const methodLabel = (method: string): string =>
   })[method] ?? method
 
 export default async function ParentFeesPage() {
-  const { tenant } = await requireUserTenant()
+  const { tenant } = await requireParentTenant()
   const accounts = await listFeeAccounts()
 
   return (

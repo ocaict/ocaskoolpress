@@ -13,6 +13,14 @@
 
 import { DEFAULT_BANDS } from '@/lib/academics'
 
+/** A school's configured grade boundary. */
+export type GradeBand = {
+  label: string
+  minScore: number
+  maxScore: number
+  remark?: string | null
+}
+
 /** One component's score info for a student. */
 export type ComponentResult = {
   componentId: string
@@ -59,11 +67,14 @@ export type ClassResult = {
   subjectsCount: number
 }
 
-export function gradeFromBands(percentage: number): { grade: string; remark: string } {
-  const bands = [...DEFAULT_BANDS].sort((a, b) => b.minScore - a.minScore)
-  for (const band of bands) {
+export function gradeFromBands(
+  percentage: number,
+  bands: GradeBand[] = DEFAULT_BANDS
+): { grade: string; remark: string } {
+  const ordered = [...bands].sort((a, b) => b.minScore - a.minScore)
+  for (const band of ordered) {
     if (percentage >= band.minScore && percentage <= band.maxScore) {
-      return { grade: band.label, remark: band.remark }
+      return { grade: band.label, remark: band.remark ?? 'Fail' }
     }
   }
   return { grade: 'F9', remark: 'Fail' }
@@ -75,7 +86,8 @@ export function computeSubjectResult(
   subjectName: string,
   componentIds: string[],
   components: { id: string; name: string; weight: number }[],
-  marks: Map<string, { score: number | null; isExempt: boolean }> // componentId → {score, isExempt}
+  marks: Map<string, { score: number | null; isExempt: boolean }>, // componentId → {score, isExempt}
+  bands: GradeBand[] = DEFAULT_BANDS
 ): SubjectResult {
   const componentResults: ComponentResult[] = []
 
@@ -112,7 +124,7 @@ export function computeSubjectResult(
   }
 
   const percentage = totalMax > 0 ? Math.round((totalScore / totalMax) * 100) : 0
-  const { grade, remark } = gradeFromBands(percentage)
+  const { grade, remark } = gradeFromBands(percentage, bands)
 
   return {
     subjectId,
@@ -165,7 +177,8 @@ export function computeClassResult(
   components: { id: string; name: string; weight: number }[],
   // marks: examSubjectId → studentId → (componentId → {score, isExempt})
   marks: Map<string, Map<string, Map<string, { score: number | null; isExempt: boolean }>>>,
-  studentList: { id: string; name: string }[]
+  studentList: { id: string; name: string }[],
+  bands: GradeBand[] = DEFAULT_BANDS
 ): ClassResult {
   const subjectsCount = examSubjects.length
 
@@ -184,7 +197,8 @@ export function computeClassResult(
         subj.subjectName,
         compIds,
         components,
-        subjMarks
+        subjMarks,
+        bands
       )
     })
 
@@ -203,7 +217,7 @@ export function computeClassResult(
       ? Math.round((overallTotalScore / overallTotalMax) * 100 * 100) / 100
       : 0
 
-    const { grade: overallGrade, remark: overallRemark } = gradeFromBands(averagePct)
+    const { grade: overallGrade, remark: overallRemark } = gradeFromBands(averagePct, bands)
 
     return {
       studentId: student.id,
@@ -221,9 +235,11 @@ export function computeClassResult(
     }
   })
 
-  // Assign overall positions (1,1,3 pattern) based on overallTotalScore
+  // Assign overall positions (1,1,3 pattern) by percentage, not raw marks.
+  // Two students with different exempt components must be compared on the
+  // proportion of the paper they actually sat.
   const overallPositions = computePositions(
-    students.map((s) => ({ studentId: s.studentId, score: s.overallTotalScore }))
+    students.map((s) => ({ studentId: s.studentId, score: s.averagePct }))
   )
   for (const student of students) {
     student.position = overallPositions.get(student.studentId) ?? null
@@ -234,7 +250,7 @@ export function computeClassResult(
   for (const subj of examSubjects) {
     const subjScores = students.map((s) => {
       const subjResult = s.subjects.find((sr) => sr.subjectId === subj.id)
-      return { studentId: s.studentId, score: subjResult?.totalScore ?? 0 }
+      return { studentId: s.studentId, score: subjResult?.percentage ?? 0 }
     })
     const subjPositions = computePositions(subjScores)
     subjectPositions.set(subj.id, subjPositions)
@@ -259,9 +275,9 @@ export function computeClassResult(
 }
 
 /** Auto-remark for overall average (reuses gradeFromBands remark). */
-export function overallRemarkFn(grade: string): string {
+export function overallRemarkFn(grade: string, bands: GradeBand[] = DEFAULT_BANDS): string {
   if (grade === '?') return 'No grade available'
-  const band = DEFAULT_BANDS.find((b) => b.label === grade)
+  const band = bands.find((b) => b.label === grade)
   return band?.remark ?? 'Fail'
 }
 

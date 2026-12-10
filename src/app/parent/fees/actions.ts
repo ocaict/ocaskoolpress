@@ -4,7 +4,8 @@ import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 
 import { db } from '@/db'
 import { feeStructures, invoices, receipts, users } from '@/db/schema'
-import { requireUserTenant } from '@/lib/tenant'
+import { requireParentTenant } from '@/lib/tenant'
+import { ensureGuardianLinks, linkedStudentIds } from '@/lib/guardians'
 
 export type ParentInvoice = {
   id: string
@@ -38,12 +39,21 @@ export type StudentFeeAccount = {
 
 /** What each student owes, has paid, and every receipt issued — for a parent. */
 export async function listFeeAccounts(): Promise<StudentFeeAccount[]> {
-  const { tenant } = await requireUserTenant()
+  const { user, tenant } = await requireParentTenant()
+  await ensureGuardianLinks(tenant, user.id)
+  const linkedIds = await linkedStudentIds(tenant, user.id)
+  if (linkedIds.length === 0) return []
 
   const students = await db
     .select({ id: users.id, name: users.name })
     .from(users)
-    .where(and(eq(users.schoolId, tenant.id), eq(users.role, 'student')))
+    .where(
+      and(
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'student'),
+        inArray(users.id, linkedIds)
+      )
+    )
     .orderBy(asc(users.name))
 
   if (students.length === 0) return []

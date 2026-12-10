@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm'
 import { db, ensureMigrations } from '@/db'
 import { schools, users } from '@/db/schema'
 import { auth } from '@/lib/auth'
+import { seedDemoFees } from '@/db/dev-seed-fees'
 
 /**
  * Development fixtures, created on first request in development only.
@@ -98,4 +99,9 @@ async function seed() {
       .set({ schoolId: school.id, role: 'admin' })
       .where(eq(users.email, fixture.admin.email))
   }
+
+  // Fees, classes, terms, students and the parent demo account. Kept in its
+  // own module so the fee demo can be read (and changed) in isolation; it is
+  // idempotent and only runs in development.
+  await seedDemoFees()
 }

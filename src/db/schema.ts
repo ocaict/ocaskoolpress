@@ -90,6 +90,14 @@ export const users = pgTable(
     guardianPhone: text('guardian_phone'),
     /** Deactivated staff keep their history but cannot sign in. */
     isActive: boolean('is_active').notNull().default(true),
+    /** Phase 3 student profile: the school's own admission number. */
+    admissionNumber: text('admission_number'),
+    dateOfBirth: date('date_of_birth', { mode: 'string' }),
+    /** male, female, other */
+    gender: text('gender'),
+    /** active, graduated, withdrawn, suspended */
+    studentStatus: text('student_status').notNull().default('active'),
+    admissionDate: date('admission_date', { mode: 'string' }),
     /**
      * The class arm a student is currently in. Only meaningful for
      * `role = 'student'`; fee structures are billed per class arm, so bulk
@@ -108,6 +116,47 @@ export const users = pgTable(
     emailIdx: uniqueIndex('users_email_key').on(table.email),
     schoolIdx: index('users_school_idx').on(table.schoolId),
     classArmIdx: index('users_class_arm_idx').on(table.classArmId),
+    admissionKey: uniqueIndex('users_admission_key').on(table.schoolId, table.admissionNumber),
+  })
+)
+
+/**
+ * Phase 3 — the guardian relationship.
+ *
+ * Students are still user rows (their fees, marks and login all key off
+ * `users.id`), but a parent is linked explicitly here rather than inferred from
+ * a shared phone number. A student can have more than one guardian and a
+ * guardian can have more than one child.
+ */
+export const studentGuardians = pgTable(
+  'student_guardians',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    guardianId: text('guardian_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** mother, father, guardian, sponsor, other */
+    relationship: text('relationship').notNull().default('guardian'),
+    isPrimary: boolean('is_primary').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('student_guardians_school_idx').on(table.schoolId),
+    studentIdx: index('student_guardians_student_idx').on(table.studentId),
+    guardianIdx: index('student_guardians_guardian_idx').on(table.guardianId),
+    slotKey: uniqueIndex('student_guardians_slot_key').on(
+      table.schoolId,
+      table.studentId,
+      table.guardianId
+    ),
   })
 )
 
@@ -380,6 +429,87 @@ export const examComponents = pgTable(
   (table) => ({
     schoolIdx: index('exam_components_school_idx').on(table.schoolId),
     nameKey: uniqueIndex('exam_components_name_key').on(table.schoolId, table.name),
+  })
+)
+
+/* ------------------------------------------------------------------------
+ * Phase 4 — attendance
+ *
+ * One row per student per day. The unique key makes a register idempotent:
+ * re-saving an arm updates the same rows instead of creating duplicates.
+ * ---------------------------------------------------------------------- */
+
+export const attendanceReasons = pgTable(
+  'attendance_reasons',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('attendance_reasons_school_idx').on(table.schoolId),
+    nameKey: uniqueIndex('attendance_reasons_name_key').on(table.schoolId, table.name),
+  })
+)
+
+export const attendance = pgTable(
+  'attendance',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Calendar day in the school's timezone, stored as YYYY-MM-DD. */
+    date: date('date', { mode: 'string' }).notNull(),
+    /** present, absent, late, excused */
+    status: text('status').notNull().default('present'),
+    reason: text('reason'),
+    markedBy: text('marked_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('attendance_school_idx').on(table.schoolId, table.date),
+    studentIdx: index('attendance_student_idx').on(table.studentId),
+    slotKey: uniqueIndex('attendance_slot_key').on(table.schoolId, table.studentId, table.date),
+  })
+)
+
+export const staffAttendance = pgTable(
+  'staff_attendance',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    staffId: text('staff_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    date: date('date', { mode: 'string' }).notNull(),
+    /** present, absent, late, excused */
+    status: text('status').notNull().default('present'),
+    reason: text('reason'),
+    markedBy: text('marked_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('staff_attendance_school_idx').on(table.schoolId, table.date),
+    staffIdx: index('staff_attendance_staff_idx').on(table.staffId),
+    slotKey: uniqueIndex('staff_attendance_slot_key').on(table.schoolId, table.staffId, table.date),
   })
 )
 

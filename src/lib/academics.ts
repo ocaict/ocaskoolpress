@@ -679,6 +679,11 @@ export function listStudents(tenant: Tenant) {
       classArmName: classArms.name,
       className: classes.name,
       guardianPhone: users.guardianPhone,
+      admissionNumber: users.admissionNumber,
+      dateOfBirth: users.dateOfBirth,
+      gender: users.gender,
+      studentStatus: users.studentStatus,
+      admissionDate: users.admissionDate,
     })
     .from(users)
     .leftJoin(classArms, eq(classArms.id, users.classArmId))

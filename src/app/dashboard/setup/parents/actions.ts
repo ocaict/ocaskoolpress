@@ -1,11 +1,13 @@
 'use server'
 
 import { db } from '@/db'
-import { users } from '@/db/schema'
+import { studentGuardians, users } from '@/db/schema'
 import { eq, and, asc } from 'drizzle-orm'
 import { requireAdminTenant } from '@/lib/tenant'
 import { inSchool } from '@/lib/repository'
 import type { Tenant } from '@/lib/tenant'
+import { isValidNigerianPhone, normalizePhone } from '@/lib/phone'
+import { linkGuardianByPhone } from '@/lib/guardians'
 
 import type { SetupState } from '@/app/dashboard/setup/setup-state'
 
@@ -23,7 +25,7 @@ export async function addParentAction(
 
   const name = read(formData, 'name').trim()
   const email = read(formData, 'email').trim()
-  const phone = read(formData, 'phone').trim().replace(/[\s\-()]/g, '')
+  const phone = normalizePhone(read(formData, 'phone'))
 
   const errors: Record<string, string> = {}
 
@@ -37,9 +39,7 @@ export async function addParentAction(
     errors.phone = 'Phone number is required.'
   }
 
-  // Nigerian phone validation
-  const phonePattern = /^(\+?234|0)?[789]\d{9}$/i
-  if (phone && !phonePattern.test(phone)) {
+  if (phone && !isValidNigerianPhone(phone)) {
     errors.phone = 'Enter a valid Nigerian phone number (e.g. 08031234567 or +2348031234567).'
   }
 
@@ -58,8 +58,9 @@ export async function addParentAction(
     return { errors: { email: 'A parent with this email already exists in this school.' }, done: previous.done }
   }
 
+  const parentId = crypto.randomUUID()
   await db.insert(users).values({
-    id: crypto.randomUUID(),
+    id: parentId,
     name,
     email,
     phone,
@@ -67,6 +68,9 @@ export async function addParentAction(
     role: 'parent' as const,
     isActive: true,
   })
+
+  // Match existing students whose guardian phone is the same number.
+  await linkGuardianByPhone(tenant, parentId, phone)
 
   return { errors: {}, ok: true, done: previous.done + 1, message: 'Parent added successfully.' }
 }
@@ -83,4 +87,98 @@ export async function listParents(tenant: Tenant) {
     .from(users)
     .where(and(inSchool(users, tenant), eq(users.role, 'parent')))
     .orderBy(asc(users.name))
+}
+
+/** Students available to link, for the admin's parent form. */
+export async function listStudentsForParents(tenant: Tenant) {
+  return db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(and(inSchool(users, tenant), eq(users.role, 'student')))
+    .orderBy(asc(users.name))
+}
+
+/** The parent → child links an admin can review. */
+export async function listParentLinks(tenant: Tenant) {
+  return db
+    .select({
+      parentId: studentGuardians.guardianId,
+      studentId: studentGuardians.studentId,
+      studentName: users.name,
+      relationship: studentGuardians.relationship,
+      isPrimary: studentGuardians.isPrimary,
+    })
+    .from(studentGuardians)
+    .innerJoin(users, eq(users.id, studentGuardians.studentId))
+    .where(
+      and(
+        eq(studentGuardians.schoolId, tenant.id),
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'student')
+      )
+    )
+    .orderBy(asc(users.name))
+}
+
+/** Explicitly link one parent to one student. */
+export async function linkParentToStudentAction(
+  previous: SetupState,
+  formData: FormData
+): Promise<SetupState> {
+  const { tenant } = await requireAdminTenant()
+
+  const parentId = read(formData, 'parentId')
+  const studentId = read(formData, 'studentId')
+  const relationship = read(formData, 'relationship').trim() || 'guardian'
+
+  const errors: Record<string, string> = {}
+  if (!parentId) errors.parentId = 'Select a parent.'
+  if (!studentId) errors.studentId = 'Select a student.'
+  if (Object.keys(errors).length > 0) return { errors, done: previous.done }
+
+  const [parent] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      and(
+        eq(users.id, parentId),
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'parent')
+      )
+    )
+    .limit(1)
+
+  const [student] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      and(
+        eq(users.id, studentId),
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'student')
+      )
+    )
+    .limit(1)
+
+  if (!parent) return { errors: { parentId: 'That parent is not in this school.' }, done: previous.done }
+  if (!student) return { errors: { studentId: 'That student is not in this school.' }, done: previous.done }
+
+  await db
+    .insert(studentGuardians)
+    .values({
+      schoolId: tenant.id,
+      studentId,
+      guardianId: parentId,
+      relationship,
+    })
+    .onConflictDoUpdate({
+      target: [
+        studentGuardians.schoolId,
+        studentGuardians.studentId,
+        studentGuardians.guardianId,
+      ],
+      set: { relationship },
+    })
+
+  return { errors: {}, ok: true, done: previous.done + 1, message: 'Parent linked to student.' }
 }

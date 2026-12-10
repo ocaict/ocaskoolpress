@@ -4,7 +4,7 @@ import { pageTitle } from '@/brand'
 import { Card, CardHeader } from '@/components/ui/card'
 import { Field, Input, Select } from '@/components/ui/field'
 import { ActionForm } from '@/app/dashboard/setup/action-form'
-import { requireAdminTenant } from '@/lib/tenant'
+import { requireAcademicTenant } from '@/lib/tenant'
 import { listTerms, listClasses, listSubjects, getGradingScheme } from '@/lib/academics'
 import {
   createExamAction,
@@ -18,7 +18,8 @@ export const metadata: Metadata = {
 }
 
 export default async function ExamsPage() {
-  const { tenant } = await requireAdminTenant()
+  const { user, tenant } = await requireAcademicTenant()
+  const isAdmin = user.role === 'admin' || user.role === 'super_admin'
 
   const terms = await listTerms(tenant)
   const classes = await listClasses(tenant)
@@ -57,6 +58,8 @@ export default async function ExamsPage() {
     <Card>
       <CardHeader title="Exams" subtitle={tenant.name} />
       <div className="space-y-8 p-5">
+        {isAdmin ? (
+          <>
         {/* ------------------------------ Create exam ------------------------------ */}
         <section>
           <h3 className="mb-3 font-medium text-ink">New exam</h3>
@@ -175,6 +178,8 @@ export default async function ExamsPage() {
               </fieldset>
             </ActionForm>
           </section>
+        ) : null}
+          </>
         ) : null}
 
         {/* -------------------------------- Exams list -------------------------------- */}

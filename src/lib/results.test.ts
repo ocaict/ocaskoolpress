@@ -48,6 +48,18 @@ describe('Phase 6 — Results Compute Engine', () => {
       expect(result.grade).toBe('F9')
       expect(result.remark).toBe('Fail')
     })
+
+    it('should use a school-supplied grading scheme instead of the default', () => {
+      const bands = [
+        { label: 'A', minScore: 80, maxScore: 100, remark: 'Excellent' },
+        { label: 'B', minScore: 60, maxScore: 79, remark: 'Good' },
+        { label: 'F', minScore: 0, maxScore: 59, remark: 'Fail' },
+      ]
+
+      expect(gradeFromBands(85, bands)).toEqual({ grade: 'A', remark: 'Excellent' })
+      expect(gradeFromBands(65, bands)).toEqual({ grade: 'B', remark: 'Good' })
+      expect(gradeFromBands(40, bands)).toEqual({ grade: 'F', remark: 'Fail' })
+    })
   })
 
   describe('computeSubjectResult', () => {
@@ -115,6 +127,32 @@ describe('Phase 6 — Results Compute Engine', () => {
       expect(result.percentage).toBe(35)
       expect(result.grade).toBe('F9')
       expect(result.gradeRemark).toBe('Fail')
+    })
+
+    it('should grade with a school-supplied band scheme', () => {
+      const marks = new Map([
+        ['CA1', { score: 15, isExempt: false }],
+        ['CA2', { score: 18, isExempt: false }],
+        ['Exam', { score: 45, isExempt: false }],
+      ])
+      const bands = [
+        { label: 'A', minScore: 80, maxScore: 100, remark: 'Excellent' },
+        { label: 'B', minScore: 70, maxScore: 79, remark: 'Good' },
+        { label: 'F', minScore: 0, maxScore: 69, remark: 'Fail' },
+      ]
+
+      const result = computeSubjectResult(
+        'sub1',
+        'Maths',
+        ['CA1', 'CA2', 'Exam'],
+        SCHOOL_COMPONENTS,
+        marks,
+        bands
+      )
+
+      expect(result.percentage).toBe(78)
+      expect(result.grade).toBe('B')
+      expect(result.gradeRemark).toBe('Good')
     })
   })
 
@@ -243,6 +281,131 @@ describe('Phase 6 — Results Compute Engine', () => {
       expect(result.students[2].overallTotalScore).toBe(0)
       // Alice should be position 1
       expect(result.students[0].position).toBe(1)
+    })
+
+    it('should rank overall position by percentage, not raw total', () => {
+      const examSubjects = [
+        { id: 'sub1', subjectName: 'Maths', componentIds: ['CA1', 'CA2', 'Exam'] },
+        { id: 'sub2', subjectName: 'English', componentIds: ['CA1', 'CA2', 'Exam'] },
+      ]
+
+      // Alice sat only Maths, and scored full marks there. Bob sat both papers
+      // and therefore has a much larger raw total, but a lower average.
+      const marks = new Map<
+        string,
+        Map<string, Map<string, { score: number | null; isExempt: boolean }>>
+      >([
+        [
+          'sub1',
+          new Map<string, Map<string, { score: number | null; isExempt: boolean }>>([
+            [
+              's1',
+              new Map<string, { score: number | null; isExempt: boolean }>([
+                ['CA1', { score: 20, isExempt: false }],
+                ['CA2', { score: 20, isExempt: false }],
+                ['Exam', { score: 60, isExempt: false }],
+              ]),
+            ],
+            [
+              's2',
+              new Map<string, { score: number | null; isExempt: boolean }>([
+                ['CA1', { score: 18, isExempt: false }],
+                ['CA2', { score: 18, isExempt: false }],
+                ['Exam', { score: 50, isExempt: false }],
+              ]),
+            ],
+          ]),
+        ],
+        [
+          'sub2',
+          new Map<string, Map<string, { score: number | null; isExempt: boolean }>>([
+            [
+              's1',
+              new Map<string, { score: number | null; isExempt: boolean }>([
+                ['CA1', { score: null, isExempt: true }],
+                ['CA2', { score: null, isExempt: true }],
+                ['Exam', { score: null, isExempt: true }],
+              ]),
+            ],
+            [
+              's2',
+              new Map<string, { score: number | null; isExempt: boolean }>([
+                ['CA1', { score: 15, isExempt: false }],
+                ['CA2', { score: 15, isExempt: false }],
+                ['Exam', { score: 50, isExempt: false }],
+              ]),
+            ],
+          ]),
+        ],
+      ])
+
+      const result = computeClassResult(
+        examSubjects,
+        SCHOOL_COMPONENTS,
+        marks,
+        [
+          { id: 's1', name: 'Alice' },
+          { id: 's2', name: 'Bob' },
+        ]
+      )
+
+      const alice = result.students.find((student) => student.studentId === 's1')!
+      const bob = result.students.find((student) => student.studentId === 's2')!
+
+      expect(alice.overallTotalScore).toBeLessThan(bob.overallTotalScore)
+      expect(alice.averagePct).toBe(100)
+      expect(bob.averagePct).toBe(83)
+      expect(alice.position).toBe(1)
+      expect(bob.position).toBe(2)
+    })
+
+    it('should rank subject position by percentage, not raw total', () => {
+      const examSubjects = [
+        { id: 'sub1', subjectName: 'Maths', componentIds: ['CA1', 'CA2', 'Exam'] },
+      ]
+
+      // Alice: CA2 exempt, so 50/80 = 62.5% (rounded to 63).
+      // Bob: full paper, 55/100 = 55%. Bob has more raw marks but a worse
+      // percentage, so Alice must come first.
+      const marks = new Map<
+        string,
+        Map<string, Map<string, { score: number | null; isExempt: boolean }>>
+      >([
+        [
+          'sub1',
+          new Map<string, Map<string, { score: number | null; isExempt: boolean }>>([
+            [
+              's1',
+              new Map<string, { score: number | null; isExempt: boolean }>([
+                ['CA1', { score: 20, isExempt: false }],
+                ['CA2', { score: null, isExempt: true }],
+                ['Exam', { score: 30, isExempt: false }],
+              ]),
+            ],
+            [
+              's2',
+              new Map<string, { score: number | null; isExempt: boolean }>([
+                ['CA1', { score: 10, isExempt: false }],
+                ['CA2', { score: 10, isExempt: false }],
+                ['Exam', { score: 35, isExempt: false }],
+              ]),
+            ],
+          ]),
+        ],
+      ])
+
+      const result = computeClassResult(examSubjects, SCHOOL_COMPONENTS, marks, [
+        { id: 's1', name: 'Alice' },
+        { id: 's2', name: 'Bob' },
+      ])
+
+      const alice = result.students.find((student) => student.studentId === 's1')!
+      const bob = result.students.find((student) => student.studentId === 's2')!
+
+      expect(bob.overallTotalScore).toBeGreaterThan(alice.overallTotalScore)
+      expect(alice.subjects[0].position).toBe(1)
+      expect(bob.subjects[0].position).toBe(2)
+      expect(result.subjectPositions.get('sub1')?.get('s1')).toBe(1)
     })
   })
 

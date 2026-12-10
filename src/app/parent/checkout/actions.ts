@@ -2,11 +2,15 @@
 
 import { db } from '@/db'
 import { users, feeCategories, payments } from '@/db/schema'
-import { asc, eq, and, gte, lte, sql } from 'drizzle-orm'
-import { getSession } from '@/lib/session'
-import { requireUserTenant } from '@/lib/tenant'
+import { asc, eq, and } from 'drizzle-orm'
+import { requireParentTenant } from '@/lib/tenant'
 import { ownedBySchool } from '@/lib/repository'
 import { getPaymentProvider } from '@/lib/payments'
+import {
+  ensureGuardianLinks,
+  isGuardianOfStudent,
+  listGuardianStudents,
+} from '@/lib/guardians'
 import type { SetupState } from '@/app/dashboard/setup/setup-state'
 
 const read = (formData: FormData, key: string): string => {
@@ -25,27 +29,20 @@ export async function listParentStudents(): Promise<{
   email: string
   role: string
 }[]> {
-  const session = await getSession()
-  const user = session?.user
-
-  if (!user?.schoolId) return []
-
-  return db
-    .select({ id: users.id, name: users.name, email: users.email, role: users.role })
-    .from(users)
-    .where(and(eq(users.schoolId, user.schoolId), eq(users.role, 'student')))
-    .orderBy(asc(users.name))
+  const { user, tenant } = await requireParentTenant()
+  await ensureGuardianLinks(tenant, user.id)
+  const students = await listGuardianStudents(tenant, user.id)
+  return students.map((student) => ({ ...student, role: 'student' }))
 }
 
-export async function listUnpaidFeeCategories(
-  schoolId: string
-): Promise<{
+export async function listUnpaidFeeCategories(): Promise<{
   id: string
   name: string
   billingCycle: string
   amount: number
   isActive: boolean
 }[]> {
+  const { tenant } = await requireParentTenant()
   return db
     .select({
       id: feeCategories.id,
@@ -55,13 +52,12 @@ export async function listUnpaidFeeCategories(
       isActive: feeCategories.isActive,
     })
     .from(feeCategories)
-    .where(and(eq(feeCategories.schoolId, schoolId), eq(feeCategories.isActive, true)))
+    .where(and(eq(feeCategories.schoolId, tenant.id), eq(feeCategories.isActive, true)))
     .orderBy(asc(feeCategories.name))
 }
 
 export async function listStudentPayments(
-  studentId: string,
-  schoolId: string
+  studentId: string
 ): Promise<{
   feeCategoryId: string | null
   feeCategoryName: string
@@ -69,6 +65,9 @@ export async function listStudentPayments(
   paidAmount: number
   status: string
 }[]> {
+  const { user, tenant } = await requireParentTenant()
+  if (!(await isGuardianOfStudent(tenant, user.id, studentId))) return []
+
   return db
     .select({
       feeCategoryId: payments.feeCategoryId,
@@ -81,7 +80,7 @@ export async function listStudentPayments(
     .innerJoin(feeCategories, eq(feeCategories.id, payments.feeCategoryId))
     .where(and(
       eq(payments.studentId, studentId),
-      eq(payments.schoolId, schoolId),
+      eq(payments.schoolId, tenant.id),
       eq(payments.status, 'pending')
     ))
     .orderBy(asc(feeCategories.name))
@@ -91,11 +90,11 @@ export async function initializePaymentAction(
   previous: SetupState,
   formData: FormData
 ): Promise<SetupState> {
-  const { user, tenant } = await requireUserTenant()
+  const { user, tenant } = await requireParentTenant()
 
   const studentId = read(formData, 'studentId')
   const feeCategoryId = read(formData, 'feeCategoryId')
-  const amount = readInt(formData, 'amount')
+  const amount = readInt(formData, 'amountPaid')
 
   const errors: Record<string, string> = {}
 
@@ -105,6 +104,11 @@ export async function initializePaymentAction(
 
   if (Object.keys(errors).length > 0) {
     return { errors, done: previous.done }
+  }
+
+  // A parent may only pay for a child linked to their account.
+  if (!(await isGuardianOfStudent(tenant, user.id, studentId))) {
+    return { errors: { _form: 'That student is not linked to your account.' }, done: previous.done }
   }
 
   // Verify fee category belongs to this school

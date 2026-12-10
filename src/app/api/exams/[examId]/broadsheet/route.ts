@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/db'
-import { exams, examSubjects, results, subjects, users, examComponents, classArms, academicTerms } from '@/db/schema'
-import { and, eq, asc, sql } from 'drizzle-orm'
-import { getTenant } from '@/lib/tenant'
+import { exams, examSubjects, results, subjects, users, examComponents, gradingBands } from '@/db/schema'
+import { and, eq, asc, inArray } from 'drizzle-orm'
+import { requireAcademicTenant } from '@/lib/tenant'
 import { computeClassResult } from '@/lib/results'
 
 /**
@@ -18,8 +18,7 @@ export async function GET(
   { params }: { params: Promise<{ examId: string }> }
 ) {
   const { examId } = await params
-  const tenant = await getTenant()
-  if (!tenant) return new NextResponse('Not authenticated', { status: 401 })
+  const { tenant } = await requireAcademicTenant()
 
   const [exam] = await db
     .select({ id: exams.id, name: exams.name, armId: exams.armId, termId: exams.termId })
@@ -28,8 +27,6 @@ export async function GET(
     .limit(1)
 
   if (!exam) return new NextResponse('Exam not found', { status: 404 })
-
-  const selectedSubjectId = new URL(request.url).searchParams.get('subject')
 
   // Get exam subjects (all subjects added to this exam)
   const examSubjectRows = await db
@@ -43,33 +40,57 @@ export async function GET(
     .where(and(eq(examSubjects.examId, examId), eq(examSubjects.schoolId, tenant.id)))
     .orderBy(asc(subjects.name))
 
-  // Get all students in the school
+  // Only students in the exam's arm.
   const allStudents = await db
     .select({ id: users.id, name: users.name })
     .from(users)
-    .where(and(eq(users.schoolId, tenant.id), eq(users.role, 'student')))
+    .where(
+      and(
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'student'),
+        eq(users.classArmId, exam.armId)
+      )
+    )
     .orderBy(asc(users.name))
 
-  // Get components for the school
-  const componentRows = await db
-    .select({ id: examComponents.id, name: examComponents.name, weight: examComponents.weight })
-    .from(examComponents)
-    .where(eq(examComponents.schoolId, tenant.id))
+  // Get components and bands for the school
+  const [componentRows, bandRows] = await Promise.all([
+    db
+      .select({ id: examComponents.id, name: examComponents.name, weight: examComponents.weight })
+      .from(examComponents)
+      .where(eq(examComponents.schoolId, tenant.id)),
+    db
+      .select({
+        label: gradingBands.label,
+        minScore: gradingBands.minScore,
+        maxScore: gradingBands.maxScore,
+        remark: gradingBands.remark,
+      })
+      .from(gradingBands)
+      .where(eq(gradingBands.schoolId, tenant.id)),
+  ])
 
-  // Get marks for all exam subjects across all students
-  const markRows = await db
-    .select({
-      studentId: results.studentId,
-      examSubjectId: results.examSubjectId,
-      componentId: results.componentId,
-      score: results.score,
-      isExempt: results.isExempt,
-    })
-    .from(results)
-    .where(and(
-      eq(results.schoolId, tenant.id),
-      selectedSubjectId ? eq(results.examSubjectId, selectedSubjectId) : sql`1=1`
-    ))
+  const subjectIds = examSubjectRows.map((subject) => subject.id)
+
+  // Get marks for every subject in this exam.
+  const markRows =
+    subjectIds.length > 0
+      ? await db
+          .select({
+            studentId: results.studentId,
+            examSubjectId: results.examSubjectId,
+            componentId: results.componentId,
+            score: results.score,
+            isExempt: results.isExempt,
+          })
+          .from(results)
+          .where(
+            and(
+              eq(results.schoolId, tenant.id),
+              inArray(results.examSubjectId, subjectIds)
+            )
+          )
+      : []
 
   // Group marks by examSubjectId → studentId → componentId → {score, isExempt}
   const marksByExamSubject = new Map<
@@ -95,33 +116,23 @@ export async function GET(
     examSubjectRows,
     componentRows,
     marksByExamSubject,
-    allStudents
+    allStudents,
+    bandRows
   )
 
-  // Build CSV
+  // Build CSV. One row per student: every subject's total and percentage are
+  // columns, so the header and each row always have the same shape.
   const escape = (value: string) => `"${value.replace(/"/g, '""')}"`
-
-  // Header: Student, Subject, component scores, Total, Avg%, Grade, Position
-  const componentHeaders: string[] = []
-  for (const subj of examSubjectRows) {
-    const subjComponents = componentRows.filter((c) =>
-      (subj.componentIds as string[]).includes(c.id)
-    )
-    for (const comp of subjComponents) {
-      componentHeaders.push(`${subj.subjectName} ${comp.name}`)
-    }
-  }
 
   const header = [
     'Student Name',
-    'Subject',
-    ...componentHeaders,
-    'Subject Total',
-    'Subject Max',
-    'Subject %',
-    'Subject Grade',
-    'Subject Position',
+    ...examSubjectRows.flatMap((subj) => [
+      `${subj.subjectName} Total`,
+      `${subj.subjectName} %`,
+      `${subj.subjectName} Grade`,
+    ]),
     'Overall Total',
+    'Overall Max',
     'Overall Avg %',
     'Overall Grade',
     'Overall Position',
@@ -129,27 +140,25 @@ export async function GET(
   const lines: string[] = [header]
 
   for (const student of classResult.students) {
-    for (const subj of student.subjects) {
-      const componentScores = subj.components.map((comp) => {
-        return comp.score === null ? '' : String(comp.score)
-      })
+    const subjectCells = examSubjectRows.flatMap((examSubject) => {
+      const subj = student.subjects.find((row) => row.subjectId === examSubject.id)
+      return [
+        subj ? String(subj.totalScore) : '',
+        subj ? String(subj.percentage) : '',
+        subj ? subj.grade : '',
+      ]
+    })
 
-      const row = [
-        escape(student.studentName),
-        escape(subj.subjectName),
-        ...componentScores,
-        String(subj.totalScore),
-        String(subj.totalMax),
-        String(subj.percentage),
-        subj.grade,
-        subj.position !== null ? String(subj.position) : '',
-        String(student.overallTotalScore),
-        String(student.averagePct),
-        student.overallGrade,
-        student.position !== null ? String(student.position) : '',
-      ].join(',')
-      lines.push(row)
-    }
+    const row = [
+      escape(student.studentName),
+      ...subjectCells,
+      String(student.overallTotalScore),
+      String(student.overallTotalMax),
+      String(student.averagePct),
+      student.overallGrade,
+      student.position !== null ? String(student.position) : '',
+    ].join(',')
+    lines.push(row)
   }
 
   const filename = `broadsheet-${exam.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.csv`

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { db } from '@/db'
 import { exams, examSubjects, results, subjects, users, examComponents } from '@/db/schema'
 import { and, asc, eq } from 'drizzle-orm'
-import { getTenant } from '@/lib/tenant'
+import { requireAcademicTenant } from '@/lib/tenant'
 
 /**
  * Raw marks for one exam as CSV, for a bursar's or exam officer's spreadsheet.
@@ -17,8 +17,7 @@ export async function GET(
   const { examId } = await params
   const subjectId = new URL(request.url).searchParams.get('subject')
 
-  const tenant = await getTenant()
-  if (!tenant) return new NextResponse('Not authenticated', { status: 401 })
+  const tenant = await requireAcademicTenant().then(({ tenant }) => tenant)
 
   const [exam] = await db
     .select({ id: exams.id, name: exams.name })
@@ -29,7 +28,11 @@ export async function GET(
   if (!exam) return new NextResponse('Exam not found', { status: 404 })
 
   const scopedToSubject = subjectId
-    ? and(eq(results.schoolId, tenant.id), eq(results.examSubjectId, subjectId))
+    ? and(
+        eq(results.schoolId, tenant.id),
+        eq(examSubjects.examId, examId),
+        eq(results.examSubjectId, subjectId)
+      )
     : and(eq(results.schoolId, tenant.id), eq(examSubjects.examId, examId))
 
   const rows = await db

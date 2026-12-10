@@ -80,7 +80,7 @@ export function MarkGrid({ data }: Props) {
           studentId,
           componentId,
           score: null,
-          isExempt: true,
+          isExempt: false,
         })
         setStatus((prev) => ({ ...prev, [cell]: result.ok ? 'saved' : 'error' }))
         if (!result.ok) setMessages((prev) => ({ ...prev, [cell]: result.message ?? 'Could not save.' }))

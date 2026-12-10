@@ -5,9 +5,11 @@ import { cache } from 'react'
 
 import { db } from '@/db'
 import { schools } from '@/db/schema'
+import type { Role } from '@/db/schema'
 import { getSession, requireUser } from '@/lib/session'
 
 export type Tenant = typeof schools.$inferSelect
+export type TenantUser = Awaited<ReturnType<typeof requireUser>>
 
 /**
  * The school this request belongs to.
@@ -56,9 +58,34 @@ export const requireUserTenant = async (): Promise<{ user: Awaited<ReturnType<ty
 
   if (!tenant) notFound()
   if (user.schoolId !== tenant.id) notFound()
+  // A deactivated staff member keeps a valid session cookie until it expires.
+  // Every route, action and API must reject them — not just the dashboard shell.
+  if (user.isActive === false) notFound()
 
   return { user, tenant }
 }
+
+/**
+ * Any signed-in member of this school with one of the allowed roles.
+ *
+ * Server actions and route handlers are endpoints in their own right; a page
+ * guard protects rendering but says nothing about a POST made directly.
+ */
+export const requireRoleTenant = async (
+  ...allowed: Role[]
+): Promise<{ user: TenantUser; tenant: Tenant }> => {
+  const { user, tenant } = await requireUserTenant()
+  const role = user.role as Role | undefined
+  if (!role || !allowed.includes(role)) notFound()
+  return { user, tenant }
+}
+
+/** Exams, marks and results: admins and teachers only. */
+export const requireAcademicTenant = () =>
+  requireRoleTenant('admin', 'super_admin', 'teacher')
+
+/** Parent portal: a parent, never a pupil or another role. */
+export const requireParentTenant = () => requireRoleTenant('parent')
 
 /**
  * Setup pages and actions: an admin of this school, nobody else.

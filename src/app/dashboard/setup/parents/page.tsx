@@ -6,7 +6,13 @@ import { Field, Input } from '@/components/ui/field'
 import { requireAdminTenant } from '@/lib/tenant'
 
 import { ActionForm } from '../action-form'
-import { addParentAction, listParents } from './actions'
+import {
+  addParentAction,
+  linkParentToStudentAction,
+  listParentLinks,
+  listParents,
+  listStudentsForParents,
+} from './actions'
 
 export const metadata: Metadata = {
   title: pageTitle('Parents'),
@@ -14,7 +20,18 @@ export const metadata: Metadata = {
 
 export default async function ParentsPage() {
   const { tenant } = await requireAdminTenant()
-  const parents = await listParents(tenant)
+  const [parents, students, links] = await Promise.all([
+    listParents(tenant),
+    listStudentsForParents(tenant),
+    listParentLinks(tenant),
+  ])
+
+  const childrenByParent = new Map<string, typeof links>()
+  for (const link of links) {
+    const current = childrenByParent.get(link.parentId) ?? []
+    current.push(link)
+    childrenByParent.set(link.parentId, current)
+  }
 
   return (
     <Card>
@@ -66,6 +83,60 @@ export default async function ParentsPage() {
           </section>
         </ActionForm>
 
+        <div className="mt-6 border-t pt-6">
+          <h3 className="mb-3 font-medium">Link a parent to a student</h3>
+          <ActionForm
+            action={linkParentToStudentAction}
+            submitLabel="Link parent"
+            pendingLabel="Linking"
+            successText="Parent linked."
+            labels={{ parentId: 'Parent', studentId: 'Student', relationship: 'Relationship' }}
+          >
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field label="Parent" htmlFor="linkParent">
+                <select
+                  id="linkParent"
+                  name="parentId"
+                  required
+                  className="h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm"
+                >
+                  <option value="">Select a parent</option>
+                  {parents.map((parent) => (
+                    <option key={parent.id} value={parent.id}>
+                      {parent.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Student" htmlFor="linkStudent">
+                <select
+                  id="linkStudent"
+                  name="studentId"
+                  required
+                  className="h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm"
+                >
+                  <option value="">Select a student</option>
+                  {students.map((student) => (
+                    <option key={student.id} value={student.id}>
+                      {student.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Relationship" htmlFor="linkRelationship">
+                <Input
+                  id="linkRelationship"
+                  name="relationship"
+                  placeholder="mother, father, guardian"
+                  defaultValue="guardian"
+                />
+              </Field>
+            </div>
+          </ActionForm>
+        </div>
+
         {/* Parent list */}
         <div className="mt-6 pt-6 border-t">
           {parents.length === 0 ? (
@@ -74,15 +145,23 @@ export default async function ParentsPage() {
             </p>
           ) : (
             <div className="space-y-3">
-              {parents.map((parent) => (
-                <div key={parent.id} className="p-3 rounded-md bg-surface">
-                  <div className="font-medium">{parent.name}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {parent.email}
-                    {parent.phone ? ` · ${parent.phone}` : ''}
+              {parents.map((parent) => {
+                const children = childrenByParent.get(parent.id) ?? []
+                return (
+                  <div key={parent.id} className="p-3 rounded-md bg-surface">
+                    <div className="font-medium">{parent.name}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {parent.email}
+                      {parent.phone ? ` · ${parent.phone}` : ''}
+                    </div>
+                    <div className="mt-2 text-xs text-muted-foreground">
+                      {children.length === 0
+                        ? 'No student linked yet.'
+                        : `Linked to: ${children.map((child) => child.studentName).join(', ')}`}
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>

@@ -5,7 +5,7 @@ import { Badge, Card, CardHeader } from '@/components/ui/card'
 import { Field, Input, Select } from '@/components/ui/field'
 import { ActionForm } from '@/app/dashboard/setup/action-form'
 import { Button } from '@/components/ui/button'
-import { requireUserTenant } from '@/lib/tenant'
+import { requireParentTenant } from '@/lib/tenant'
 import { initializePaymentAction, listParentStudents, listUnpaidFeeCategories, listStudentPayments } from '@/app/parent/checkout/actions'
 
 // Reads the session cookie and the tenant, so never prerendered.
@@ -16,9 +16,8 @@ export const metadata: Metadata = {
 }
 
 export default async function CheckoutPage() {
-  const { tenant } = await requireUserTenant()
+  const { tenant } = await requireParentTenant()
   const students = await listParentStudents()
-  const schoolId = tenant.id
 
   // If no students, show message
   if (students.length === 0) {
@@ -38,8 +37,8 @@ export default async function CheckoutPage() {
   // For each student, show their unpaid fee categories
   const studentsWithFees = await Promise.all(
     students.map(async (student) => {
-      const fees = await listStudentPayments(student.id, schoolId)
-      const categories = await listUnpaidFeeCategories(schoolId)
+      const fees = await listStudentPayments(student.id)
+      const categories = await listUnpaidFeeCategories()
 
       const unpaidFees = categories.map((cat) => {
         const payment = fees.find((f) => f.feeCategoryId === cat.id)
