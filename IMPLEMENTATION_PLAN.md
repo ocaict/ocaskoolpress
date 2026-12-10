@@ -5,7 +5,8 @@ brand: **OCASKoolPress**).
 Market: **Nigeria, NGN, Paystack.** Tenancy: **multi-tenant SaaS only.** No per-school
 installs, no Electron, no Capacitor in v1.
 
-Status: planning. No code yet.
+Status: Phases 0–7 implemented and verified (tsc --noEmit clean, vitest 40/40 passing).
+Phase 8 Paystack intentionally untouched.
 
 ---
 

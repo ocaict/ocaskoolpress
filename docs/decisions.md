@@ -185,3 +185,108 @@ The layout and every action call `requireAdminTenant()`. Actions check again
 because they are endpoints: the page that rendered the button proves nothing,
 and every mutation also filters by `schoolId`, so an id from another school
 matches no row instead of acting on it.
+
+## Phase 3 — students, guardians & parent links
+
+**Student guardian links use an explicit table, not shared phone numbers.**
+`student_guardians` is the source of truth for which parent may see which
+child. `guardianPhone` on `users` is kept only for legacy backfill: when a
+parent first logs in, `ensureGuardianLinks()` creates `student_guardians`
+rows by matching normalized phone numbers. After that, reads join the table
+and never match on phone, so a typo cannot expose another family's fees.
+`linkGuardianByPhone` and `linkStudentByGuardianPhone` are idempotent
+(`onConflictDoNothing`).
+
+**Nigerian phone numbers are normalized before any comparison.**
+`src/lib/phone.ts` normalizes `+234...`, `234...`, `0803...` and `803...`
+forms to `0803...` (11 digits, leading 0). `isValidNigerianPhone()` validates
+`^0[789]\d{9}$`. Parents and students can type numbers with spaces, dashes or
+prefixes and still be matched correctly.
+
+**Parent/student signup at an existing school is server-side only.**
+`/s/<slug>/signup` renders `JoinSchoolForm`; the page action `joinSchoolAction`
+creates the Better Auth account, then assigns `schoolId` and `role` server-side
+(`input: false` in auth config, so the client cannot set them). Parents supply
+a phone number which is used to auto-link to students via `guardianPhone`.
+There is no public signup page at root — root `/signup` still creates a new
+school.
+
+## Phase 4 — attendance
+
+**Attendance is idempotent per school, student (or staff), and date.**
+`attendance` and `staff_attendance` both have a unique key on
+`(school_id, student_id/staff_id, date)`. Re-saving a register upserts the
+same rows instead of duplicating them. Default unsaved status is `present`.
+`saveAttendanceAction` and `saveStaffAttendanceAction` both require
+`requireAcademicTenant()`.
+
+## Phase 5 — exams, marks & results
+
+**Mark entry is arm-scoped for teachers.**
+A teacher may enter marks only for arms they teach: `listTeacherArmIdsFn()`
+returns the arms where the teacher is `classTeacherId` or `teacherId` on
+`class_subjects`. `enterMarkAction`, `saveMarkCellAction` and
+`bulkFillColumnAction` all call `canWriteExamArm()` before writing. Admins
+bypass this check.
+
+**`enteredBy` / `actorId` use `user.id`, never `tenant.id`.**
+All `results` writes and `mark_change_log` entries record the actual user who
+made the change. This was a Phase 5 FK bug fix.
+
+**Component selection uses `formData.getAll('componentIds')`.**
+Checkboxes repeat the same field name; `getAll` collects them. Unknown
+component IDs are rejected rather than silently ignored.
+
+**Empty grid cells clear the mark (`isExempt: false`) instead of silently
+marking exempt.** Exempt means "no exam" (weight excluded); missing means
+score 0 with full weight (drags average down).
+
+## Phase 6 — results computation
+
+**Positions rank by percentage, not raw totals.**
+`computePositions()` is called with `averagePct` for overall positions and
+`percentage` for subject positions. This means a student who sat one paper at
+100% outranks one who sat two papers at 85%, even though the second has more
+raw marks. Tie handling is 1,1,3 (tied students share a position; the next
+distinct score skips).
+
+**Grades use school-supplied bands.**
+`gradeFromBands()`, `computeSubjectResult()`, `computeClassResult()` and
+`overallRemarkFn()` all accept an optional `bands` parameter (defaults to
+`DEFAULT_BANDS`). Bands are loaded per school from `grading_bands` via
+`getGradingScheme()`.
+
+**`GradeBand.remark` is optional.** `gradeFromBands()` falls back to `'Fail'`
+when a band has no remark.
+
+**Report cards render to HTML.**
+`renderReportCardHTML()` generates printable A4 HTML. There is no PDF
+renderer yet — the `PdfRenderer` interface is deferred to Phase 6's original
+scope (react-pdf). The report card page at
+`/dashboard/setup/exams/[examId]/report-card/[studentId]` renders the HTML in
+a printable wrapper.
+
+## Phase 7 — fees & payments
+
+**Parent fee APIs are guardian-scoped.**
+`listParentStudents()` uses `requireParentTenant()` + `linkedStudentIds()`
+— a parent sees only their own children, never every student in the school.
+`listStudentPayments()` checks `isGuardianOfStudent()` before returning
+payments. Payment `initialize` and `verify` routes are also
+`requireParentTenant()` + tenant-scoped + guardian-checked.
+
+**Receipts are role-gated.**
+`/receipts/[receiptId]` allows admins always, parents only when they are the
+guardian of the receipt's student, and 404s for everyone else.
+
+**Demo fee data is seeded in-process.**
+`dev-seed-fees.ts` exports `seedDemoFees()`, called from `dev-seed.ts` on
+first dev request. It is idempotent and creates schools, admins, classes,
+terms, fee heads, structures, invoices, payments and receipts for Greenfield
+and Hillcrest.
+
+## Phase 8 — Paystack (intentionally untouched)
+
+All Paystack code under `src/app/api/webhooks/paystack`,
+`src/app/api/payments/subaccount` and related routes is known-broken and
+deliberately not modified until Phase 0–7 fixes are confirmed complete.
