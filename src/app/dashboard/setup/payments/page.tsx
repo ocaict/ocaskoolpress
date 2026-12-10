@@ -5,7 +5,14 @@ import { Badge, Card, CardHeader } from '@/components/ui/card'
 import { Field, Input, Select } from '@/components/ui/field'
 import { requireAdminTenant } from '@/lib/tenant'
 import { ActionForm } from '../action-form'
-import { createSubaccountAction, getSubaccountStatus } from './actions'
+import { Button } from '@/components/ui/button'
+import {
+  assignVirtualAccountAction,
+  createSubaccountAction,
+  getSubaccountStatus,
+  listStudentsWithDva,
+  reconcileNowAction,
+} from './actions'
 import { fetchNigerianBanks } from '@/lib/payments/banks'
 
 export const metadata: Metadata = {
@@ -22,6 +29,7 @@ export default async function PaymentsPage() {
   const { tenant, user } = await requireAdminTenant()
   const status = await getSubaccountStatus(tenant)
   const banks = await fetchBanks()
+  const studentsWithDva = await listStudentsWithDva(tenant)
 
   return (
     <Card>
@@ -79,6 +87,141 @@ export default async function PaymentsPage() {
             </ActionForm>
           </div>
         )}
+      </div>
+
+      {/* Dedicated Virtual Accounts section */}
+      <div className="mt-8 p-5">
+        <Card>
+          <CardHeader
+            title="Dedicated Virtual Accounts (DVA)"
+            subtitle="Assign a bank account number to each student so parents can transfer fees directly."
+          />
+          <div className="p-4 space-y-4">
+            {/* Assign DVA form */}
+            <ActionForm
+              action={assignVirtualAccountAction}
+              submitLabel="Assign DVA"
+              pendingLabel="Assigning"
+              successText="DVA assigned."
+              resetOnSuccess={false}
+              labels={{
+                studentId: 'Student',
+                bankName: 'Bank',
+                bankCode: 'Bank code',
+                accountNumber: 'Account number',
+                accountName: 'Account name',
+              }}
+            >
+              <div className="grid gap-4 sm:grid-cols-4">
+                <Field label="Student" htmlFor="dvaStudentId">
+                  <Select id="dvaStudentId" name="studentId" required>
+                    <option value="">Select a student</option>
+                    {studentsWithDva.map((s) => (
+                      <option key={s.studentId} value={s.studentId}>
+                        {s.studentName} {s.accountNumber ? `(${s.accountNumber})` : ''}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Bank" htmlFor="dvaBankName">
+                  <Input
+                    id="dvaBankName"
+                    name="bankName"
+                    placeholder="e.g. Wema Bank"
+                    defaultValue="Wema Bank"
+                    required
+                  />
+                </Field>
+                <Field label="Bank code" htmlFor="dvaBankCode">
+                  <Input
+                    id="dvaBankCode"
+                    name="bankCode"
+                    placeholder="e.g. 035"
+                    defaultValue="035"
+                    required
+                  />
+                </Field>
+                <Field label="Account number" htmlFor="dvaAccountNumber">
+                  <Input
+                    id="dvaAccountNumber"
+                    name="accountNumber"
+                    placeholder="10 digits"
+                    required
+                  />
+                </Field>
+                <Field label="Account name" htmlFor="dvaAccountName">
+                  <Input
+                    id="dvaAccountName"
+                    name="accountName"
+                    placeholder="Account name"
+                    required
+                  />
+                </Field>
+              </div>
+            </ActionForm>
+
+            {/* Reconcile button */}
+            <div className="flex items-center gap-3">
+              <ActionForm
+                action={reconcileNowAction}
+                submitLabel="Reconcile pending transfers"
+                pendingLabel="Reconciling"
+                successText="Reconciliation complete."
+                resetOnSuccess={false}
+                labels={{}}
+              >
+                <Button type="submit">Reconcile now</Button>
+              </ActionForm>
+            </div>
+
+            {/* DVA table */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm border-collapse">
+                <thead>
+                  <tr className="border-b text-left text-[12px] font-medium text-muted">
+                    <th className="px-3 py-2.5">Student</th>
+                    <th className="px-3 py-2.5">Bank</th>
+                    <th className="px-3 py-2.5">Account number</th>
+                    <th className="px-3 py-2.5">Account name</th>
+                    <th className="px-3 py-2.5">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {studentsWithDva.length === 0 ? (
+                    <tr>
+                      <td className="px-3 py-4 text-center text-muted">
+                        No students with DVA assigned yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    studentsWithDva.map((s) => (
+                      <tr key={s.studentId} className="border-b">
+                        <td className="px-3 py-2 font-medium">{s.studentName}</td>
+                        <td className="px-3 py-2 text-[12px] text-muted">
+                          {s.bankName ?? '—'} ({s.bankCode ?? '—'})
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[12px]">
+                          {s.accountNumber ?? '—'}
+                        </td>
+                        <td className="px-3 py-2 text-[12px] text-muted">
+                          {s.accountName ?? '—'}
+                        </td>
+                        <td className="px-3 py-2">
+                          <Badge
+                            tone={s.isActive ? 'live' : 'soon'}
+                            className="text-[10px] px-2 py-1"
+                          >
+                            {s.isActive ? 'Active' : 'Inactive'}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Card>
       </div>
     </Card>
   )

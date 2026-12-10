@@ -6,7 +6,7 @@ import {
   studentVirtualAccounts,
   users,
 } from '@/db/schema'
-import { and, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import { requireAdminTenant } from '@/lib/tenant'
 import type { Tenant } from '@/lib/tenant'
 import type { SetupState } from '@/app/dashboard/setup/setup-state'
@@ -93,6 +93,55 @@ export async function getSubaccountStatus(tenant: Tenant): Promise<{
     configured: !!tenant.paystackSubaccountCode,
     subaccountCode: tenant.paystackSubaccountCode,
   }
+}
+
+export type StudentDva = {
+  studentId: string
+  studentName: string
+  bankName: string | null
+  bankCode: string | null
+  accountNumber: string | null
+  accountName: string | null
+  isActive: boolean | null
+}
+
+/** List all students with their DVA info (if assigned). */
+export async function listStudentsWithDva(tenant: Tenant): Promise<StudentDva[]> {
+  const rows = await db
+    .select({
+      studentId: users.id,
+      studentName: users.name,
+      bankName: studentVirtualAccounts.bankName,
+      bankCode: studentVirtualAccounts.bankCode,
+      accountNumber: studentVirtualAccounts.accountNumber,
+      accountName: studentVirtualAccounts.accountName,
+      isActive: studentVirtualAccounts.isActive,
+    })
+    .from(users)
+    .leftJoin(
+      studentVirtualAccounts,
+      and(
+        eq(studentVirtualAccounts.studentId, users.id),
+        eq(studentVirtualAccounts.schoolId, tenant.id)
+      )
+    )
+    .where(
+      and(
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'student')
+      )
+    )
+    .orderBy(asc(users.name))
+
+  return rows.map((row) => ({
+    studentId: row.studentId,
+    studentName: row.studentName,
+    bankName: row.bankName,
+    bankCode: row.bankCode,
+    accountNumber: row.accountNumber,
+    accountName: row.accountName,
+    isActive: row.isActive,
+  }))
 }
 
 /**

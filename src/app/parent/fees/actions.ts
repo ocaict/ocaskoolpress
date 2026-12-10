@@ -3,7 +3,7 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 
 import { db } from '@/db'
-import { feeStructures, invoices, receipts, users } from '@/db/schema'
+import { feeStructures, invoices, receipts, studentVirtualAccounts, users } from '@/db/schema'
 import { requireParentTenant } from '@/lib/tenant'
 import { ensureGuardianLinks, linkedStudentIds } from '@/lib/guardians'
 
@@ -33,6 +33,9 @@ export type StudentFeeAccount = {
   billed: number
   paid: number
   balance: number
+  dvaAccountNumber: string | null
+  dvaBankName: string | null
+  dvaBankCode: string | null
   invoices: ParentInvoice[]
   receipts: ParentReceipt[]
 }
@@ -45,8 +48,21 @@ export async function listFeeAccounts(): Promise<StudentFeeAccount[]> {
   if (linkedIds.length === 0) return []
 
   const students = await db
-    .select({ id: users.id, name: users.name })
+    .select({
+      id: users.id,
+      name: users.name,
+      dvaAccountNumber: studentVirtualAccounts.accountNumber,
+      dvaBankName: studentVirtualAccounts.bankName,
+      dvaBankCode: studentVirtualAccounts.bankCode,
+    })
     .from(users)
+    .leftJoin(
+      studentVirtualAccounts,
+      and(
+        eq(studentVirtualAccounts.studentId, users.id),
+        eq(studentVirtualAccounts.schoolId, tenant.id)
+      )
+    )
     .where(
       and(
         eq(users.schoolId, tenant.id),
@@ -98,6 +114,9 @@ export async function listFeeAccounts(): Promise<StudentFeeAccount[]> {
     return {
       studentId: student.id,
       studentName: student.name,
+      dvaAccountNumber: student.dvaAccountNumber,
+      dvaBankName: student.dvaBankName,
+      dvaBankCode: student.dvaBankCode,
       billed: studentInvoices.reduce((sum, row) => sum + row.totalAmount, 0),
       paid: studentInvoices.reduce((sum, row) => sum + row.paidAmount, 0),
       balance: studentInvoices.reduce((sum, row) => sum + row.balanceAmount, 0),

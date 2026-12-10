@@ -68,6 +68,29 @@ export default async function ParentFeesPage() {
                 </div>
               </div>
 
+              {account.dvaAccountNumber && (
+                <div className="mt-4 rounded-md bg-surface/50 p-3 border border-green-100">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Badge tone="live" className="text-[10px] px-2 py-1">
+                      DVA Account
+                    </Badge>
+                    <span className="text-xs font-mono text-muted">
+                      Transfer fees to:
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-medium">{account.dvaAccountNumber}</span>
+                    <span className="text-xs text-muted">
+                      {account.dvaBankName} ({account.dvaBankCode})
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs text-muted">
+                    Pay fees directly to this account. Transfers are matched
+                    automatically.
+                  </p>
+                </div>
+              )}
+
               <div className="mt-4">
                 <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   Invoices
