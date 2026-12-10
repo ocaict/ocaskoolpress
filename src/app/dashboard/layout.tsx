@@ -21,6 +21,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // now rather than letting them read the shell.
   if (user.isActive === false) redirect('/login?error=deactivated')
 
+  // Parents and students belong in the parent/student portal, not the admin
+  // dashboard. The dashboard exposes school-wide aggregates that must not be
+  // visible to parents or pupils.
+  if (user.role === 'parent') redirect('/parent/students')
+  if (user.role === 'student') redirect('/login?error=student-portal-coming-soon')
+
   return (
     <div
       // The school's own palette, applied once for the whole shell.
