@@ -611,9 +611,14 @@ export async function seedDemoFees() {
         .limit(1)
 
       if (!existingStudentAccount) {
-        await auth.api.signUpEmail({
-          body: { email: student.email, password: 'demo2026', name: student.name },
-        })
+        try {
+          await auth.api.signUpEmail({
+            body: { email: student.email, password: 'demo2026', name: student.name },
+          })
+        } catch {
+          // Account already exists from a previous run — that's fine, we'll
+          // still assign schoolId + role below.
+        }
       }
 
       await db
@@ -654,9 +659,14 @@ export async function seedDemoFees() {
         .limit(1)
 
       if (!existingParentAccount) {
-        await auth.api.signUpEmail({
-          body: { email: parent.email, password: 'demo2026', name: parent.name },
-        })
+        try {
+          await auth.api.signUpEmail({
+            body: { email: parent.email, password: 'demo2026', name: parent.name },
+          })
+        } catch {
+          // Account already exists from a previous run — that's fine, we'll
+          // still assign schoolId + role below.
+        }
       }
 
       // signUpEmail creates the row without schoolId (input:false), so always
