@@ -1334,3 +1334,154 @@ export const bankTransfersRelations = relations(bankTransfers, ({ one }) => ({
     references: [payments.id],
   }),
 }))
+
+/* ------------------------------------------------------------------------
+ * Phase 10 — Automation & scheduled jobs
+ *
+ * Jobs run on cron schedules per school: absence digests, fee reminders,
+ * weekly bursar summaries, results-published notices.
+ * ---------------------------------------------------------------------- */
+
+export const jobs = pgTable(
+  'jobs',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    type: text('type').notNull(),
+    cron: text('cron').notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('jobs_school_idx').on(table.schoolId),
+    typeIdx: index('jobs_type_idx').on(table.type),
+  })
+)
+
+export const jobRuns = pgTable(
+  'job_runs',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    jobId: text('job_id')
+      .notNull()
+      .references(() => jobs.id, { onDelete: 'cascade' }),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(3),
+    lastError: text('last_error'),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    jobIdx: index('job_runs_job_idx').on(table.jobId),
+    schoolIdx: index('job_runs_school_idx').on(table.schoolId),
+    statusIdx: index('job_runs_status_idx').on(table.status),
+  })
+)
+
+export const notificationTemplates = pgTable(
+  'notification_templates',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    channel: text('channel').notNull(),
+    subject: text('subject'),
+    body: text('body').notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('notification_templates_school_idx').on(table.schoolId),
+    nameIdx: index('notification_templates_name_idx').on(table.schoolId, table.name),
+  })
+)
+
+export const notificationDeliveries = pgTable(
+  'notification_deliveries',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    jobRunId: text('job_run_id').references(() => jobRuns.id, { onDelete: 'set null' }),
+    recipientType: text('recipient_type').notNull(),
+    recipientId: text('recipient_id').notNull(),
+    channel: text('channel').notNull(),
+    subject: text('subject'),
+    body: text('body').notNull(),
+    status: text('status').notNull().default('pending'),
+    providerRef: text('provider_ref'),
+    error: text('error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+  },
+  (table) => ({
+    schoolIdx: index('notification_deliveries_school_idx').on(table.schoolId),
+    recipientIdx: index('notification_deliveries_recipient_idx').on(table.recipientId),
+    statusIdx: index('notification_deliveries_status_idx').on(table.status),
+  })
+)
+
+export const jobsRelations = relations(jobs, ({ one, many }) => ({
+  school: one(schools, {
+    fields: [jobs.schoolId],
+    references: [schools.id],
+  }),
+  runs: many(jobRuns),
+}))
+
+export const jobRunsRelations = relations(jobRuns, ({ one }) => ({
+  job: one(jobs, {
+    fields: [jobRuns.jobId],
+    references: [jobs.id],
+  }),
+  school: one(schools, {
+    fields: [jobRuns.schoolId],
+    references: [schools.id],
+  }),
+}))
+
+export const notificationTemplatesRelations = relations(
+  notificationTemplates,
+  ({ one, many }) => ({
+    school: one(schools, {
+      fields: [notificationTemplates.schoolId],
+      references: [schools.id],
+    }),
+    deliveries: many(notificationDeliveries),
+  })
+)
+
+export const notificationDeliveriesRelations = relations(
+  notificationDeliveries,
+  ({ one }) => ({
+    school: one(schools, {
+      fields: [notificationDeliveries.schoolId],
+      references: [schools.id],
+    }),
+    jobRun: one(jobRuns, {
+      fields: [notificationDeliveries.jobRunId],
+      references: [jobRuns.id],
+    }),
+  })
+)
