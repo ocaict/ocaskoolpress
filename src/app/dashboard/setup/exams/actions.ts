@@ -1,12 +1,28 @@
 'use server'
 
 import { db } from '@/db'
-import { exams, examSubjects, results, markChangeLog, users, classArms, academicTerms, subjects, examComponents, classes, classSubjects } from '@/db/schema'
+import {
+  exams,
+  examSubjects,
+  results,
+  markChangeLog,
+  users,
+  classArms,
+  academicTerms,
+  subjects,
+  examComponents,
+  classes,
+  classSubjects,
+  studentTermSummaries,
+  reportCards,
+  verificationTokens,
+} from '@/db/schema'
 import { and, eq, sql, desc, asc, inArray } from 'drizzle-orm'
 import { requireAcademicTenant, requireAdminTenant } from '@/lib/tenant'
 import { ownedBySchool } from '@/lib/repository'
 import type { Tenant } from '@/lib/tenant'
 import { getGradingScheme } from '@/lib/academics'
+import { computeClassResult } from '@/lib/results'
 import type { SetupState } from '@/app/dashboard/setup/setup-state'
 
 /* ------------------------ Create Exam ------------------------ */
@@ -802,4 +818,195 @@ export async function listResultsForExamSubjectFn(examSubjectId: string, tenant:
       eq(results.schoolId, tenant.id)
     ))
     .orderBy(asc(users.name))
+}
+
+/* ------------------------ Save Term Summary ------------------------ */
+
+/**
+ * Compute results for an exam and persist them to student_term_summaries and
+ * report_cards. This is the write step that makes Phase 6 results durable:
+ * summaries store totals/positions, report_cards store comments + publish state.
+ *
+ * Idempotent: re-running overwrites the same rows.
+ */
+export async function saveTermSummaryAction(
+  previous: SetupState,
+  formData: FormData
+): Promise<SetupState> {
+  const { tenant } = await requireAdminTenant()
+
+  const examId = (formData.get('examId') as string) || ''
+  if (!examId) {
+    return { errors: { examId: 'Select an exam.' }, done: previous.done }
+  }
+
+  const [exam] = await db
+    .select({ id: exams.id, armId: exams.armId })
+    .from(exams)
+    .where(and(eq(exams.id, examId), eq(exams.schoolId, tenant.id)))
+    .limit(1)
+  if (!exam) {
+    return { errors: { examId: 'Exam not found.' }, done: previous.done }
+  }
+
+  const examSubjects = await listExamSubjectsFn(examId, tenant)
+  if (examSubjects.length === 0) {
+    return { errors: { examId: 'Add subjects to this exam first.' }, done: previous.done }
+  }
+
+  const gradingScheme = await getGradingScheme(tenant)
+  const components = gradingScheme.components
+  const bands = gradingScheme.bands
+
+  // All students in the exam's arm
+  const allStudents = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(
+      and(
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'student'),
+        eq(users.classArmId, exam.armId)
+      )
+    )
+    .orderBy(asc(users.name))
+
+  // Load marks for every subject in the exam
+  const allSubjectIds = examSubjects.map((subject) => subject.id)
+  const markRows =
+    allSubjectIds.length > 0
+      ? await db
+          .select({
+            examSubjectId: results.examSubjectId,
+            studentId: results.studentId,
+            componentId: results.componentId,
+            score: results.score,
+            isExempt: results.isExempt,
+          })
+          .from(results)
+          .where(
+            and(
+              eq(results.schoolId, tenant.id),
+              inArray(results.examSubjectId, allSubjectIds)
+            )
+          )
+      : []
+
+  // examSubjectId → studentId → componentId → { score, isExempt }
+  const marksBySubject = new Map<
+    string,
+    Map<string, Map<string, { score: number | null; isExempt: boolean }>>
+  >()
+  for (const mark of markRows) {
+    let byStudent = marksBySubject.get(mark.examSubjectId)
+    if (!byStudent) {
+      byStudent = new Map()
+      marksBySubject.set(mark.examSubjectId, byStudent)
+    }
+    let byComponent = byStudent.get(mark.studentId)
+    if (!byComponent) {
+      byComponent = new Map()
+      byStudent.set(mark.studentId, byComponent)
+    }
+    byComponent.set(mark.componentId, { score: mark.score, isExempt: mark.isExempt })
+  }
+
+  const classResult = computeClassResult(
+    examSubjects.map((es) => ({ id: es.id, subjectName: es.subject, componentIds: es.componentIds })),
+    components,
+    marksBySubject,
+    allStudents,
+    bands
+  )
+
+  // Persist summaries + report cards
+  for (const student of classResult.students) {
+    // Upsert student term summary
+    await db
+      .insert(studentTermSummaries)
+      .values(
+        ownedBySchool(tenant, {
+          examId,
+          studentId: student.studentId,
+          totalScore: student.overallTotalScore,
+          totalMax: student.overallTotalMax,
+          averagePct: Math.round(student.averagePct),
+          position: student.position ?? null,
+          subjectsEntered: student.subjectsEntered,
+          subjectsExpected: student.subjectsExpected,
+        })
+      )
+      .onConflictDoUpdate({
+        target: [studentTermSummaries.examId, studentTermSummaries.studentId],
+        set: {
+          totalScore: student.overallTotalScore,
+          totalMax: student.overallTotalMax,
+          averagePct: Math.round(student.averagePct),
+          position: student.position ?? null,
+          subjectsEntered: student.subjectsEntered,
+          subjectsExpected: student.subjectsExpected,
+          updatedAt: new Date(),
+        },
+      })
+
+    // Create or update report card row (unpublished by default)
+    await db
+      .insert(reportCards)
+      .values(
+        ownedBySchool(tenant, {
+          examId,
+          studentId: student.studentId,
+          teacherComment: null,
+          principalComment: null,
+          isPublished: false,
+        })
+      )
+      .onConflictDoUpdate({
+        target: [reportCards.examId, reportCards.studentId],
+        set: {
+          updatedAt: new Date(),
+        },
+      })
+  }
+
+  return {
+    errors: {},
+    ok: true,
+    done: previous.done + 1,
+    message: `Term summary saved for ${classResult.students.length} student${classResult.students.length === 1 ? '' : 's'}.`,
+  }
+}
+
+/**
+ * Publish (or unpublish) report cards for an exam, making results visible
+ * to parents. Requires that saveTermSummaryAction has been run first.
+ */
+export async function publishReportCardsAction(
+  examId: string,
+  publish: boolean
+): Promise<{ ok: boolean; message?: string }> {
+  const { tenant } = await requireAdminTenant()
+
+  const [exam] = await db
+    .select({ id: exams.id })
+    .from(exams)
+    .where(and(eq(exams.id, examId), eq(exams.schoolId, tenant.id)))
+    .limit(1)
+
+  if (!exam) return { ok: false, message: 'Exam not found.' }
+
+  await db
+    .update(reportCards)
+    .set({
+      isPublished: publish,
+      publishedAt: publish ? new Date() : null,
+    })
+    .where(eq(reportCards.examId, examId))
+
+  return {
+    ok: true,
+    message: publish
+      ? 'Report cards published to parents.'
+      : 'Report cards unpublished.',
+  }
 }
