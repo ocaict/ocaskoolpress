@@ -19,6 +19,7 @@ import {
   receipts,
   accounts,
   studentGuardians,
+  studentVirtualAccounts,
 } from '@/db/schema'
 import { auth } from '@/lib/auth'
 import { normalizePhone } from '@/lib/phone'
@@ -650,6 +651,47 @@ export async function seedDemoFees() {
         .where(eq(users.email, student.email))
 
       console.log(`  ✅ Student: ${student.name}`)
+    }
+
+    // 8b. Create dedicated virtual accounts for students so parents can
+    //     transfer fees directly to their child's account number.
+    const dvaBank = {
+      greenfield: { name: 'Wema Bank', code: '035' },
+      hillcrest: { name: 'Access Bank', code: '044' },
+    }[fixture.slug] ?? { name: 'Wema Bank', code: '035' }
+
+    let dvaCounter = 1000000000
+    for (const student of peopleBySchool[fixture.slug]?.students ?? []) {
+      const studentRow = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.email, student.email), eq(users.role, 'student')))
+        .limit(1)
+
+      if (!studentRow) continue
+
+      const [existingSva] = await db
+        .select({ id: studentVirtualAccounts.id })
+        .from(studentVirtualAccounts)
+        .where(eq(studentVirtualAccounts.studentId, studentRow[0].id))
+        .limit(1)
+
+      if (!existingSva) {
+        dvaCounter += 1
+        await db.insert(studentVirtualAccounts).values({
+          schoolId: school.id,
+          studentId: studentRow[0].id,
+          bankName: dvaBank.name,
+          bankCode: dvaBank.code,
+          accountNumber: String(dvaCounter),
+          accountName: `${fixture.name.toUpperCase()} - ${student.name
+            .split(' ')
+            .map((p) => p[0].toUpperCase() + p.slice(1).toLowerCase())
+            .join(' ')}`,
+          isActive: true,
+        })
+        console.log(`  ✅ DVA: ${student.name} → ${dvaCounter}`)
+      }
     }
 
     for (const parent of peopleBySchool[fixture.slug]?.parents ?? []) {

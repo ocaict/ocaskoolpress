@@ -1235,3 +1235,102 @@ export const paymentsRelations = relations(payments, ({ one }) => ({
   student: one(users, { fields: [payments.studentId], references: [users.id] }),
   feeCategory: one(feeCategories, { fields: [payments.feeCategoryId], references: [feeCategories.id] }),
 }))
+
+/* ------------------------------------------------------------------------
+ * Phase 9 — Dedicated Virtual Accounts (DVA) for fee reconciliation
+ *
+ * Each student gets a dedicated bank account number. Parents transfer fees
+ * directly to that number; the system matches incoming transfers to the
+ * student's oldest open invoice automatically.
+ * ---------------------------------------------------------------------- */
+
+export const studentVirtualAccounts = pgTable(
+  'student_virtual_accounts',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    bankName: text('bank_name').notNull(),
+    bankCode: text('bank_code').notNull(),
+    accountNumber: text('account_number').notNull().unique(),
+    accountName: text('account_name').notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('student_virtual_accounts_school_idx').on(table.schoolId),
+    studentIdx: index('student_virtual_accounts_student_idx').on(table.studentId),
+    accountUnique: uniqueIndex('student_virtual_accounts_account_unique').on(
+      table.accountNumber
+    ),
+  })
+)
+
+export const bankTransfers = pgTable(
+  'bank_transfers',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    studentVirtualAccountId: text('student_virtual_account_id')
+      .references(() => studentVirtualAccounts.id, { onDelete: 'set null' }),
+    amount: integer('amount').notNull(),
+    bankName: text('bank_name').notNull(),
+    bankCode: text('bank_code').notNull(),
+    accountNumber: text('account_number').notNull(),
+    narration: text('narration'),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    status: text('status').notNull().default('pending'),
+    matchedInvoiceId: text('matched_invoice_id').references(() => invoices.id),
+    matchedPaymentId: text('matched_payment_id').references(() => payments.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('bank_transfers_school_idx').on(table.schoolId),
+    svaIdx: index('bank_transfers_sva_idx').on(table.studentVirtualAccountId),
+    receivedIdx: index('bank_transfers_received_idx').on(table.receivedAt),
+  })
+)
+
+export const studentVirtualAccountsRelations = relations(
+  studentVirtualAccounts,
+  ({ one, many }) => ({
+    school: one(schools, {
+      fields: [studentVirtualAccounts.schoolId],
+      references: [schools.id],
+    }),
+    student: one(users, {
+      fields: [studentVirtualAccounts.studentId],
+      references: [users.id],
+    }),
+    transfers: many(bankTransfers),
+  })
+)
+
+export const bankTransfersRelations = relations(bankTransfers, ({ one }) => ({
+  school: one(schools, {
+    fields: [bankTransfers.schoolId],
+    references: [schools.id],
+  }),
+  virtualAccount: one(studentVirtualAccounts, {
+    fields: [bankTransfers.studentVirtualAccountId],
+    references: [studentVirtualAccounts.id],
+  }),
+  invoice: one(invoices, {
+    fields: [bankTransfers.matchedInvoiceId],
+    references: [invoices.id],
+  }),
+  payment: one(payments, {
+    fields: [bankTransfers.matchedPaymentId],
+    references: [payments.id],
+  }),
+}))
