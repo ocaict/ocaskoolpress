@@ -1,11 +1,16 @@
 'use server'
 
 import { db } from '@/db'
-import { schools } from '@/db/schema'
-import { eq } from 'drizzle-orm'
+import {
+  schools,
+  studentVirtualAccounts,
+  users,
+} from '@/db/schema'
+import { and, eq } from 'drizzle-orm'
 import { requireAdminTenant } from '@/lib/tenant'
 import type { Tenant } from '@/lib/tenant'
 import type { SetupState } from '@/app/dashboard/setup/setup-state'
+import { runReconciliation } from '@/lib/payments/reconcile'
 
 const read = (formData: FormData, key: string): string => {
   const value = formData.get(key)
@@ -87,5 +92,125 @@ export async function getSubaccountStatus(tenant: Tenant): Promise<{
   return {
     configured: !!tenant.paystackSubaccountCode,
     subaccountCode: tenant.paystackSubaccountCode,
+  }
+}
+
+/**
+ * Assign (or update) a dedicated virtual account for a student.
+ * Admin-only: assigns a bank account number that parents can transfer to.
+ */
+export async function assignVirtualAccountAction(
+  previous: SetupState,
+  formData: FormData
+): Promise<SetupState> {
+  const { tenant } = await requireAdminTenant()
+
+  const studentId = read(formData, 'studentId').trim()
+  const bankName = read(formData, 'bankName').trim()
+  const bankCode = read(formData, 'bankCode').trim()
+  const accountNumber = read(formData, 'accountNumber').trim()
+  const accountName = read(formData, 'accountName').trim()
+
+  const errors: Record<string, string> = {}
+
+  if (!studentId) errors.studentId = 'Select a student.'
+  if (!bankName) errors.bankName = 'Enter a bank name.'
+  if (!bankCode) errors.bankCode = 'Enter a bank code.'
+  if (!/^\d{10}$/.test(accountNumber)) errors.accountNumber = 'Enter a valid 10-digit account number.'
+  if (!accountName) errors.accountName = 'Enter an account name.'
+
+  if (Object.keys(errors).length > 0) {
+    return failed(previous, errors)
+  }
+
+  // Verify student belongs to this school
+  const [student] = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(
+      and(
+        eq(users.id, studentId),
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'student')
+      )
+    )
+    .limit(1)
+
+  if (!student) {
+    return failed(previous, { studentId: 'Student not found in this school.' })
+  }
+
+  // Check if account number is already taken by another student
+  const [existing] = await db
+    .select({ id: studentVirtualAccounts.id })
+    .from(studentVirtualAccounts)
+    .where(
+      and(
+        eq(studentVirtualAccounts.accountNumber, accountNumber),
+        eq(studentVirtualAccounts.schoolId, tenant.id)
+      )
+    )
+    .limit(1)
+
+  if (existing) {
+    return failed(previous, { accountNumber: 'This account number is already assigned to another student.' })
+  }
+
+  // Upsert the virtual account
+  await db
+    .insert(studentVirtualAccounts)
+    .values({
+      schoolId: tenant.id,
+      studentId,
+      bankName,
+      bankCode,
+      accountNumber,
+      accountName,
+      isActive: true,
+    })
+    .onConflictDoUpdate({
+      target: [studentVirtualAccounts.studentId],
+      set: {
+        bankName,
+        bankCode,
+        accountNumber,
+        accountName,
+        isActive: true,
+      },
+    })
+
+  return {
+    errors: {},
+    ok: true,
+    done: previous.done + 1,
+    message: `DVA assigned for ${student.name} (${accountNumber}).`,
+  }
+}
+
+/**
+ * Manually trigger reconciliation of pending bank transfers to invoices.
+ * Admin-only.
+ */
+export async function reconcileNowAction(
+  previous: SetupState,
+  formData: FormData
+): Promise<SetupState> {
+  const { tenant } = await requireAdminTenant()
+
+  try {
+    const summary = await runReconciliation()
+    const updated = summary[tenant.id] ?? 0
+
+    return {
+      errors: {},
+      ok: true,
+      done: previous.done + 1,
+      message: updated > 0
+        ? `Reconciled ${updated} transfer(s).`
+        : 'No pending transfers to reconcile.',
+    }
+  } catch (error) {
+    console.error('Reconciliation error:', error)
+    return failed(previous, {}, 'Reconciliation failed. Check server logs.')
   }
 }
