@@ -18,8 +18,10 @@ import {
   paymentAllocations,
   receipts,
   accounts,
+  studentGuardians,
 } from '@/db/schema'
 import { auth } from '@/lib/auth'
+import { normalizePhone } from '@/lib/phone'
 
 type Fixture = {
   slug: string
@@ -693,6 +695,40 @@ export async function seedDemoFees() {
         })
         .where(eq(users.email, parent.email))
       console.log(`  ✅ Parent: ${parent.name}`)
+    }
+
+    // 8b. Link parents to children by matching guardian phone.
+    //    Idempotent: uses onConflictDoNothing so re-running is safe.
+    const parentRows = await db
+      .select({ id: users.id, phone: users.phone })
+      .from(users)
+      .where(and(eq(users.schoolId, school.id), eq(users.role, 'parent')))
+
+    const studentRows = await db
+      .select({ id: users.id, guardianPhone: users.guardianPhone })
+      .from(users)
+      .where(and(eq(users.schoolId, school.id), eq(users.role, 'student')))
+
+    const links = []
+    for (const parent of parentRows) {
+      const wanted = normalizePhone(parent.phone)
+      if (!wanted) continue
+      for (const student of studentRows) {
+        if (normalizePhone(student.guardianPhone) === wanted) {
+          links.push({
+            schoolId: school.id,
+            studentId: student.id,
+            guardianId: parent.id,
+            relationship: 'guardian',
+            isPrimary: false,
+          })
+        }
+      }
+    }
+
+    if (links.length > 0) {
+      await db.insert(studentGuardians).values(links).onConflictDoNothing()
+      console.log(`  ✅ Linked ${links.length} parent→student guardian relationships`)
     }
 
     // 9. Discounts (idempotent by name).
