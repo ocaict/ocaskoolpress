@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
 
 import { db } from '@/db'
-import { payments } from '@/db/schema'
-import { and, eq } from 'drizzle-orm'
+import { payments, receipts, feeCategories, users } from '@/db/schema'
+import { and, desc, eq } from 'drizzle-orm'
 import { getPaymentProvider } from '@/lib/payments'
 import { requireParentTenant } from '@/lib/tenant'
 import { isGuardianOfStudent } from '@/lib/guardians'
@@ -25,7 +25,12 @@ export async function GET(request: Request) {
 
     if (result.ok && result.status === 'success') {
       const [payment] = await db
-        .select()
+        .select({
+          id: payments.id,
+          studentId: payments.studentId,
+          amount: payments.amount,
+          feeCategoryId: payments.feeCategoryId,
+        })
         .from(payments)
         .where(
           and(
@@ -39,11 +44,12 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: 'Payment not found' }, { status: 404 })
       }
 
+      // Mark payment as successful
       await db
         .update(payments)
         .set({
           status: 'success',
-          paidAmount: result.amount ?? payment.paidAmount,
+          paidAmount: result.amount ?? payment.amount,
           paymentDate: new Date(),
           transactionId: result.transactionId,
           providerPayload: result.raw,
@@ -51,11 +57,50 @@ export async function GET(request: Request) {
         })
         .where(eq(payments.id, payment.id))
 
+      // Auto-generate a receipt for the successful payment
+      const [lastReceipt] = await db
+        .select({ receiptNumber: receipts.receiptNumber })
+        .from(receipts)
+        .where(eq(receipts.schoolId, tenant.id))
+        .orderBy(desc(receipts.receiptNumber))
+        .limit(1)
+
+      const nextReceiptNumber = lastReceipt?.receiptNumber
+        ? String(Number(lastReceipt.receiptNumber) + 1).padStart(6, '0')
+        : '000001'
+
+      // Get fee category name for the receipt description
+      let description = 'School fees'
+      if (payment.feeCategoryId) {
+        const [feeCategory] = await db
+          .select({ name: feeCategories.name })
+          .from(feeCategories)
+          .where(eq(feeCategories.id, payment.feeCategoryId))
+          .limit(1)
+        if (feeCategory) description = feeCategory.name
+      }
+
+      await db.insert(receipts).values(
+        {
+          schoolId: tenant.id,
+          paymentId: payment.id,
+          receiptNumber: nextReceiptNumber,
+          studentId: payment.studentId,
+          amount: result.amount ?? payment.amount,
+          currency: 'NGN',
+          paymentMethod: 'paystack',
+          receivedBy: user.id,
+          description,
+          paymentDate: new Date(),
+        }
+      )
+
       return NextResponse.json({
         ok: true,
         status: 'success',
         amount: result.amount,
         reference: result.reference,
+        receiptNumber: nextReceiptNumber,
       })
     }
 

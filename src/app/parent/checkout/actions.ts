@@ -1,8 +1,8 @@
 'use server'
 
 import { db } from '@/db'
-import { users, feeCategories, payments } from '@/db/schema'
-import { asc, eq, and } from 'drizzle-orm'
+import { payments, receipts, feeCategories, users } from '@/db/schema'
+import { asc, desc, eq, and } from 'drizzle-orm'
 import { requireParentTenant } from '@/lib/tenant'
 import { ownedBySchool } from '@/lib/repository'
 import { getPaymentProvider } from '@/lib/payments'
@@ -154,7 +154,7 @@ export async function initializePaymentAction(
       amount: existing.paidAmount === 0 ? amount : existing.paidAmount,
       reference,
       email: user.email,
-      callbackUrl: `${process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'}/api/payments/verify?reference=${reference}`,
+      callbackUrl: `${process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'}/parent/payment/callback?reference=${reference}`,
       subaccountCode: undefined,
       metadata: {
         paymentId: existing.id,
@@ -201,7 +201,7 @@ export async function initializePaymentAction(
       amount,
       reference,
       email: user.email,
-      callbackUrl: `${process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'}/api/payments/verify?reference=${reference}`,
+      callbackUrl: `${process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'}/parent/payment/callback?reference=${reference}`,
       subaccountCode: undefined,
       metadata: {
         paymentId: payment.id,
@@ -245,6 +245,7 @@ export async function verifyPaymentAction(
   amount?: number
   reference?: string
   error?: string
+  receiptNumber?: string
 }> {
   try {
     const provider = getPaymentProvider()
@@ -253,7 +254,13 @@ export async function verifyPaymentAction(
     if (result.ok && result.status === 'success') {
       // Update payment record
       const [payment] = await db
-        .select({ id: payments.id, paidAmount: payments.paidAmount })
+        .select({
+          id: payments.id,
+          studentId: payments.studentId,
+          amount: payments.amount,
+          feeCategoryId: payments.feeCategoryId,
+          schoolId: payments.schoolId,
+        })
         .from(payments)
         .where(eq(payments.providerRef, reference))
         .limit(1)
@@ -263,13 +270,49 @@ export async function verifyPaymentAction(
           .update(payments)
           .set({
             status: 'success',
-            paidAmount: result.amount ?? payment.paidAmount,
+            paidAmount: result.amount ?? payment.amount,
             paymentDate: new Date(),
             transactionId: result.transactionId,
             providerPayload: result.raw,
             updatedAt: new Date(),
           })
           .where(eq(payments.id, payment.id))
+
+        // Auto-generate a receipt for the successful payment
+        const [lastReceipt] = await db
+          .select({ receiptNumber: receipts.receiptNumber })
+          .from(receipts)
+          .where(eq(receipts.schoolId, payment.schoolId))
+          .orderBy(desc(receipts.receiptNumber))
+          .limit(1)
+
+        const nextReceiptNumber = lastReceipt?.receiptNumber
+          ? String(Number(lastReceipt.receiptNumber) + 1).padStart(6, '0')
+          : '000001'
+
+        // Get fee category name for the receipt description
+        let description = 'School fees'
+        if (payment.feeCategoryId) {
+          const [feeCategory] = await db
+            .select({ name: feeCategories.name })
+            .from(feeCategories)
+            .where(eq(feeCategories.id, payment.feeCategoryId))
+            .limit(1)
+          if (feeCategory) description = feeCategory.name
+        }
+
+        await db.insert(receipts).values({
+          schoolId: payment.schoolId,
+          paymentId: payment.id,
+          receiptNumber: nextReceiptNumber,
+          studentId: payment.studentId,
+          amount: result.amount ?? payment.amount,
+          currency: 'NGN',
+          paymentMethod: 'paystack',
+          receivedBy: payment.studentId, // paid by the student/parent
+          description,
+          paymentDate: new Date(),
+        })
       }
     }
 

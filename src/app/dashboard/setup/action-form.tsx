@@ -48,10 +48,16 @@ export function ActionForm({
   useEffect(() => {
     if (state.done === 0) return
     if (resetOnSuccess) formRef.current?.reset()
+    // If the action returned an authorization URL (e.g. Paystack checkout),
+    // redirect the browser there instead of just refreshing.
+    if (state.ok && state.authorizationUrl) {
+      router.push(state.authorizationUrl)
+      return
+    }
     // The action wrote to the database; re-fetch the server-rendered lists so
     // the new row appears without a manual reload.
     router.refresh()
-  }, [state.done, resetOnSuccess, router])
+  }, [state.done, resetOnSuccess, router, state.ok, state.authorizationUrl])
 
   const errors = Object.entries(state.errors)
 
