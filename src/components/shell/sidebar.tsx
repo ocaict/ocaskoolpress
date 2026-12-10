@@ -52,7 +52,12 @@ export function Sidebar({
             ) : null}
 
             <ul className="space-y-0.5">
-              {section.items.map((item) => {
+              {section.items
+                .filter((item) => {
+                  if (!item.roles) return true
+                  return item.roles.includes(role as any)
+                })
+                .map((item) => {
                 const Icon = item.icon
 
                 if (item.soon) {

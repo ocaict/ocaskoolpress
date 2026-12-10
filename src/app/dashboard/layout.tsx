@@ -27,6 +27,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (user.role === 'parent') redirect('/parent/students')
   if (user.role === 'student') redirect('/login?error=student-portal-coming-soon')
 
+  // Teachers land on their own dashboard showing only their arms/subjects.
+  if (user.role === 'teacher') redirect('/dashboard/teacher')
+
   return (
     <div
       // The school's own palette, applied once for the whole shell.
@@ -43,7 +46,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <Topbar userName={user.name} email={user.email} role={user.role ?? 'admin'} />
         <main className="flex-1 px-4 pb-28 pt-5 lg:px-8 lg:pb-10 lg:pt-7">{children}</main>
       </div>
-      <MobileNav />
+      <MobileNav role={user.role ?? 'admin'} />
       <p className="sr-only">{brand.name}</p>
     </div>
   )

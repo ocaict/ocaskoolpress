@@ -7,13 +7,22 @@ import { cn } from '@/lib/utils'
 
 import { mobileNavItems } from './nav'
 
-export function MobileNav() {
+export function MobileNav({
+  role,
+}: {
+  role: string
+}) {
   const pathname = usePathname()
 
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
       <ul className="grid grid-cols-5">
-        {mobileNavItems.map((item) => {
+        {mobileNavItems
+          .filter((item) => {
+            if (!item.roles) return true
+            return item.roles.includes(role as any)
+          })
+          .map((item) => {
           const Icon = item.icon
           const active = pathname === item.href || pathname.startsWith(`${item.href}/`)
 

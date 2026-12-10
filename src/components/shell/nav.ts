@@ -15,6 +15,8 @@ export type NavItem = {
   icon: LucideIcon
   /** Not built yet. Rendered as a non-interactive row, never a broken link. */
   soon?: boolean
+  /** Roles that may see this item. Omit = visible to all signed-in roles. */
+  roles?: ('admin' | 'super_admin' | 'teacher' | 'parent' | 'bursar')[]
 }
 
 export type NavSection = {
@@ -38,6 +40,7 @@ export const navSections: NavSection[] = [
       { label: 'Staff Attendance', href: '/dashboard/attendance/staff', icon: CalendarCheck2 },
       { label: 'Exams & marks', href: '/dashboard/setup/exams', icon: ClipboardList },
       { label: 'Fees & invoices', href: '/dashboard/setup/fees', icon: ClipboardList },
+      { label: 'My Dashboard', href: '/dashboard/teacher', icon: ClipboardList, roles: ['teacher'] },
     ],
   },
   {
@@ -55,5 +58,6 @@ export const mobileNavItems: NavItem[] = [
   { label: 'Students', href: '/dashboard/setup/students', icon: Users },
   { label: 'Attendance', href: '/dashboard/attendance', icon: CalendarCheck2 },
   { label: 'Fees', href: '/dashboard/setup/fees', icon: ClipboardList },
+  { label: 'My Dashboard', href: '/dashboard/teacher', icon: ClipboardList, roles: ['teacher'] },
   { label: 'Messages', href: '/messages', icon: MessageSquare, soon: true },
 ]
