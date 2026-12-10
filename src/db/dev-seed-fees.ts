@@ -629,10 +629,18 @@ export async function seedDemoFees() {
         })
         .onConflictDoNothing({ target: users.email })
 
+      // signUpEmail creates the row without schoolId (input:false), so always
+      // re-assign school + role here to guarantee the user can log in.
       await db
         .update(users)
-        .set({ classArmId: studentArmId, guardianPhone: student.guardianPhone ?? null })
-        .where(and(eq(users.email, student.email), eq(users.role, 'student')))
+        .set({
+          schoolId: school.id,
+          role: 'student',
+          isActive: true,
+          classArmId: studentArmId,
+          guardianPhone: student.guardianPhone ?? null,
+        })
+        .where(eq(users.email, student.email))
 
       console.log(`  ✅ Student: ${student.name}`)
     }
@@ -651,6 +659,8 @@ export async function seedDemoFees() {
         })
       }
 
+      // signUpEmail creates the row without schoolId (input:false), so always
+      // re-assign school + role here to guarantee the user can log in.
       await db
         .insert(users)
         .values({
@@ -662,6 +672,16 @@ export async function seedDemoFees() {
           isActive: true,
         })
         .onConflictDoNothing({ target: users.email })
+
+      await db
+        .update(users)
+        .set({
+          schoolId: school.id,
+          role: 'parent',
+          isActive: true,
+          phone: parent.phone,
+        })
+        .where(eq(users.email, parent.email))
       console.log(`  ✅ Parent: ${parent.name}`)
     }
 
