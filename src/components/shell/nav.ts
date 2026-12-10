@@ -35,6 +35,7 @@ export const navSections: NavSection[] = [
     items: [
       { label: 'Students', href: '/dashboard/setup/students', icon: Users },
       { label: 'Attendance', href: '/dashboard/attendance', icon: CalendarCheck2 },
+      { label: 'Staff Attendance', href: '/dashboard/attendance/staff', icon: CalendarCheck2 },
       { label: 'Exams & marks', href: '/dashboard/setup/exams', icon: ClipboardList },
       { label: 'Fees & invoices', href: '/dashboard/setup/fees', icon: ClipboardList },
     ],
