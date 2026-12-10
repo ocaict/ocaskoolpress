@@ -17,6 +17,7 @@ import {
   payments,
   paymentAllocations,
   receipts,
+  accounts,
 } from '@/db/schema'
 import { auth } from '@/lib/auth'
 
@@ -601,6 +602,20 @@ export async function seedDemoFees() {
     for (const student of peopleBySchool[fixture.slug]?.students ?? []) {
       const studentArmId = student.arm === 'JSS2' ? secondArmId : armId
 
+      // Ensure the student has a Better Auth account so they can log in.
+      // Idempotent: skips if an account already exists for this email.
+      const [existingStudentAccount] = await db
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(eq(accounts.accountId, student.email))
+        .limit(1)
+
+      if (!existingStudentAccount) {
+        await auth.api.signUpEmail({
+          body: { email: student.email, password: 'demo2026', name: student.name },
+        })
+      }
+
       await db
         .insert(users)
         .values({
@@ -623,6 +638,19 @@ export async function seedDemoFees() {
     }
 
     for (const parent of peopleBySchool[fixture.slug]?.parents ?? []) {
+      // Ensure the parent has a Better Auth account so they can log in.
+      const [existingParentAccount] = await db
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(eq(accounts.accountId, parent.email))
+        .limit(1)
+
+      if (!existingParentAccount) {
+        await auth.api.signUpEmail({
+          body: { email: parent.email, password: 'demo2026', name: parent.name },
+        })
+      }
+
       await db
         .insert(users)
         .values({
