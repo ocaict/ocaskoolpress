@@ -7,6 +7,7 @@ import { requireAdminTenant } from '@/lib/tenant'
 import type { Tenant } from '@/lib/tenant'
 import type { SetupState } from '@/app/dashboard/setup/setup-state'
 import { runDueJobs, nextRunAfter } from '@/lib/jobs/scheduler'
+import { JOB_TYPES } from './constants'
 
 const read = (formData: FormData, key: string): string => {
   const value = formData.get(key)
@@ -46,13 +47,6 @@ export type JobRunRow = {
   completedAt: Date | null
   createdAt: Date
 }
-
-const JOB_TYPES: { value: string; label: string; defaultCron: string }[] = [
-  { value: 'absence_digest', label: 'Daily absence digest', defaultCron: '0 8 * * *' },
-  { value: 'fee_reminder', label: 'Fee due-date reminders', defaultCron: '0 9 * * *' },
-  { value: 'weekly_bursar_summary', label: 'Weekly bursar summary', defaultCron: '0 9 * * 1' },
-  { value: 'results_published', label: 'Results published notice', defaultCron: '0 17 * * *' },
-]
 
 /** List all jobs for a school. */
 export async function listJobs(tenant: Tenant): Promise<JobRow[]> {
@@ -267,5 +261,3 @@ export async function runAllDueJobsAction(
     return failed(previous, {}, 'Failed to run jobs.')
   }
 }
-
-export { JOB_TYPES }

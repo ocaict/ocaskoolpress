@@ -10,7 +10,6 @@ import {
   createJobAction,
   getDeadLetters,
   getJobRunHistory,
-  JOB_TYPES,
   listJobs,
   runAllDueJobsAction,
   runJobNowAction,
@@ -18,6 +17,7 @@ import {
   type JobRow,
   type JobRunRow,
 } from './actions'
+import { JOB_TYPES } from './constants'
 
 export const metadata: Metadata = {
   title: pageTitle('Jobs'),
