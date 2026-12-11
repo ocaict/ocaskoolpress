@@ -13,12 +13,12 @@ import {
   feeCategories,
   feeStructures,
   invoices,
-  notificationDeliveries,
   notificationTemplates,
   studentGuardians,
   users,
 } from '@/db/schema'
 import { and, eq, gte, inArray, lte, sql } from 'drizzle-orm'
+import { type Notifier } from '@/lib/notifier'
 
 const TODAY = new Date()
 TODAY.setHours(0, 0, 0, 0)
@@ -32,7 +32,11 @@ MINUS_7.setHours(0, 0, 0, 0)
 const TOMORROW = new Date(TODAY.getTime() + 24 * 60 * 60 * 1000)
 TOMORROW.setHours(0, 0, 0, 0)
 
-export async function runFeeReminder(schoolId: string, jobId: string): Promise<void> {
+export async function runFeeReminder(
+  schoolId: string,
+  jobId: string,
+  notifier: Notifier
+): Promise<void> {
   // Find open invoices due T-7, T-1, or +7 overdue
   const invoicesDue = await db
     .select({
@@ -111,40 +115,45 @@ export async function runFeeReminder(schoolId: string, jobId: string): Promise<v
     invoicesByStudent.set(inv.studentId, list)
   }
 
-  // For each guardian, send reminders for their children's invoices
+  // For each guardian, send one reminder (deduplicated: one message per parent
+  // per reminder run, even if they have multiple children or due invoices).
+  const notifiedGuardians = new Set<string>()
+
   for (const guardian of guardians) {
+    if (notifiedGuardians.has(guardian.id)) continue
+    notifiedGuardians.add(guardian.id)
+
     const guardianLinksForGuardian = guardianLinks.filter((g) => g.guardianId === guardian.id)
     const studentIdsForGuardian = [...new Set(guardianLinksForGuardian.map((g) => g.studentId))]
 
-    for (const studentId of studentIdsForGuardian) {
-      const studentInvoices = invoicesByStudent.get(studentId) ?? []
-      if (studentInvoices.length === 0) continue
+    const studentId = studentIdsForGuardian[0]
+    if (!studentId) continue
+    const studentInvoices = invoicesByStudent.get(studentId) ?? []
+    if (studentInvoices.length === 0) continue
 
-      const firstInvoice = studentInvoices[0]
-      const dueDate = firstInvoice.dueDate ? new Date(firstInvoice.dueDate) : TODAY
-      const isOverdue = dueDate < TODAY
+    const firstInvoice = studentInvoices[0]
+    const dueDate = firstInvoice.dueDate ? new Date(firstInvoice.dueDate) : TODAY
+    const isOverdue = dueDate < TODAY
 
-      const subject = isOverdue
-        ? (template.subject || 'Overdue Invoice').replace('{{type}}', 'Overdue')
-        : (template.subject || 'Fee Due').replace('{{type}}', 'Fee Due')
+    const subject = isOverdue
+      ? (template.subject || 'Overdue Invoice').replace('{{type}}', 'Overdue')
+      : (template.subject || 'Fee Due').replace('{{type}}', 'Fee Due')
 
-      const body = template.body
-        .replace('{{student_name}}', 'Your Child')
-        .replace('{{invoice_name}}', firstInvoice.structureName)
-        .replace('{{amount}}', firstInvoice.balanceAmount.toString())
-        .replace('{{due_date}}', firstInvoice.dueDate ? firstInvoice.dueDate.toISOString().split('T')[0] : '')
-        .replace('{{type}}', isOverdue ? 'overdue' : 'due')
+    const body = template.body
+      .replace('{{student_name}}', 'Your Child')
+      .replace('{{invoice_name}}', firstInvoice.structureName)
+      .replace('{{amount}}', firstInvoice.balanceAmount.toString())
+      .replace('{{due_date}}', firstInvoice.dueDate ? firstInvoice.dueDate.toISOString().split('T')[0] : '')
+      .replace('{{type}}', isOverdue ? 'overdue' : 'due')
 
-      await db.insert(notificationDeliveries).values({
-        schoolId,
-        jobRunId: jobId,
-        recipientType: 'parent',
-        recipientId: guardian.id,
-        channel: 'email',
-        subject,
-        body,
-        status: 'pending',
-      })
-    }
+    await notifier.send({
+      schoolId,
+      jobRunId: jobId,
+      recipientType: 'parent',
+      recipientId: guardian.id,
+      channel: 'email',
+      subject,
+      body,
+    })
   }
 }

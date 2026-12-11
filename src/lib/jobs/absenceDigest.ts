@@ -8,19 +8,23 @@
 import { db } from '@/db'
 import {
   attendance,
-  notificationDeliveries,
   notificationTemplates,
   studentGuardians,
   users,
 } from '@/db/schema'
 import { and, eq, gte, inArray, lt } from 'drizzle-orm'
+import { type Notifier } from '@/lib/notifier'
 
 const YESTERDAY = new Date()
 YESTERDAY.setDate(YESTERDAY.getDate() - 1)
 YESTERDAY.setHours(0, 0, 0, 0)
 const TOMORROW = new Date(YESTERDAY.getTime() + 24 * 60 * 60 * 1000)
 
-export async function runAbsenceDigest(schoolId: string, jobId: string): Promise<void> {
+export async function runAbsenceDigest(
+  schoolId: string,
+  jobId: string,
+  notifier: Notifier
+): Promise<void> {
   // Find students marked absent yesterday
   const absentRows = await db
     .select({
@@ -109,7 +113,7 @@ export async function runAbsenceDigest(schoolId: string, jobId: string): Promise
       .replace('{{date}}', YESTERDAY.toISOString().split('T')[0])
       .replace('{{school}}', 'Your School')
 
-    await db.insert(notificationDeliveries).values({
+    await notifier.send({
       schoolId,
       jobRunId: jobId,
       recipientType: 'parent',
@@ -117,7 +121,6 @@ export async function runAbsenceDigest(schoolId: string, jobId: string): Promise
       channel: 'email',
       subject,
       body,
-      status: 'pending',
     })
   }
 }

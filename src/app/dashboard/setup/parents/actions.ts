@@ -1,7 +1,7 @@
 'use server'
 
 import { db } from '@/db'
-import { studentGuardians, users } from '@/db/schema'
+import { guardianPreferences, studentGuardians, users } from '@/db/schema'
 import { eq, and, asc } from 'drizzle-orm'
 import { requireAdminTenant } from '@/lib/tenant'
 import { inSchool } from '@/lib/repository'
@@ -181,4 +181,61 @@ export async function linkParentToStudentAction(
     })
 
   return { errors: {}, ok: true, done: previous.done + 1, message: 'Parent linked to student.' }
+}
+
+/** Save a guardian's notification channel preference + WhatsApp opt-in. */
+export async function saveGuardianPreferenceAction(
+  previous: SetupState,
+  formData: FormData
+): Promise<SetupState> {
+  const { tenant } = await requireAdminTenant()
+
+  const guardianId = read(formData, 'guardianId')
+  const channel = read(formData, 'channel')
+  const whatsappOptIn = read(formData, 'whatsappOptIn') === 'true'
+  const phone = normalizePhone(read(formData, 'phone'))
+
+  const errors: Record<string, string> = {}
+  if (!guardianId) errors.guardianId = 'Guardian is required.'
+  if (!channel) errors.channel = 'Channel is required.'
+  if (!['email', 'whatsapp', 'both', 'off'].includes(channel)) {
+    errors.channel = 'Choose email, WhatsApp, both or off.'
+  }
+  if (whatsappOptIn && phone && !isValidNigerianPhone(phone)) {
+    errors.phone = 'Enter a valid Nigerian phone number.'
+  }
+  if (Object.keys(errors).length > 0) return { errors, done: previous.done }
+
+  const [guardian] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      and(
+        eq(users.id, guardianId),
+        eq(users.schoolId, tenant.id),
+        eq(users.role, 'parent')
+      )
+    )
+    .limit(1)
+
+  if (!guardian) {
+    return { errors: { guardianId: 'That guardian is not in this school.' }, done: previous.done }
+  }
+
+  await db
+    .insert(guardianPreferences)
+    .values({
+      schoolId: tenant.id,
+      guardianId,
+      channel,
+      whatsappOptIn,
+      whatsappOptInAt: whatsappOptIn ? new Date() : null,
+      phone: phone ?? null,
+    })
+    .onConflictDoUpdate({
+      target: [guardianPreferences.schoolId, guardianPreferences.guardianId],
+      set: { channel, whatsappOptIn, whatsappOptInAt: whatsappOptIn ? new Date() : null, phone: phone ?? null },
+    })
+
+  return { errors: {}, ok: true, done: previous.done + 1, message: 'Preference saved.' }
 }

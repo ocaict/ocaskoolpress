@@ -6,15 +6,19 @@
  */
 import { db } from '@/db'
 import {
-  notificationDeliveries,
   notificationTemplates,
   reportCards,
   studentGuardians,
   users,
 } from '@/db/schema'
 import { and, desc, eq, gte, inArray } from 'drizzle-orm'
+import { type Notifier } from '@/lib/notifier'
 
-export async function runResultsPublished(schoolId: string, jobId: string): Promise<void> {
+export async function runResultsPublished(
+  schoolId: string,
+  jobId: string,
+  notifier: Notifier
+): Promise<void> {
   // Find report cards published recently (within last 24 hours) that haven't
   // been notified yet. We check reportCards.isPublished = true and
   // publishedAt within the last 24 hours.
@@ -98,7 +102,7 @@ export async function runResultsPublished(schoolId: string, jobId: string): Prom
       .replace('{{student_names}}', studentNames.join(', '))
       .replace('{{school}}', 'Your School')
 
-    await db.insert(notificationDeliveries).values({
+    await notifier.send({
       schoolId,
       jobRunId: jobId,
       recipientType: 'parent',
@@ -106,7 +110,6 @@ export async function runResultsPublished(schoolId: string, jobId: string): Prom
       channel: 'email',
       subject,
       body,
-      status: 'pending',
     })
   }
 }

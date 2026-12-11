@@ -59,6 +59,11 @@ export const schools = pgTable(
     paystackSubaccountCode: text('paystack_subaccount_code'),
     /** Soft switch for a suspended or unpaid school. */
     isActive: boolean('is_active').notNull().default(true),
+    /** Quiet-hours window (UTC hours, 0-23). Null = no quiet hours. */
+    quietHoursStart: integer('quiet_hours_start'),
+    quietHoursEnd: integer('quiet_hours_end'),
+    /** Max notification deliveries per calendar day. Null = unlimited. */
+    dailySendCap: integer('daily_send_cap'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1485,3 +1490,172 @@ export const notificationDeliveriesRelations = relations(
     }),
   })
 )
+
+/* ------------------------------------------------------------------------
+ * Phase 11 — Alerts: email + WhatsApp
+ *
+ * Per-school channel config, WhatsApp template approval workflow,
+ * per-guardian channel preferences + opt-in, message-credit metering, and
+ * a per-attempt provider log so every send can be traced and retried.
+ * ---------------------------------------------------------------------- */
+
+export const notificationChannels = pgTable(
+  'notification_channels',
+  {
+    id: text('id').primaryKey().$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    /** 'resend' | 'whatsapp' */
+    provider: text('provider').notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    /** Resend: { api_key, from_email, from_name }; WhatsApp: { phone_number_id, token } */
+    config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('notification_channels_school_idx').on(table.schoolId),
+    providerKey: uniqueIndex('notification_channels_provider_key').on(
+      table.schoolId,
+      table.provider
+    ),
+  })
+)
+
+export const whatsappTemplates = pgTable(
+  'whatsapp_templates',
+  {
+    id: text('id').primaryKey().$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    language: text('language').notNull().default('en'),
+    category: text('category').notNull().default('utility'),
+    /** pending | approved | rejected | failed */
+    status: text('status').notNull().default('pending'),
+    metaTemplateId: text('meta_template_id'),
+    components: jsonb('components').$type<Record<string, unknown>[]>().notNull().default([]),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('whatsapp_templates_school_idx').on(table.schoolId),
+    nameKey: uniqueIndex('whatsapp_templates_name_key').on(table.schoolId, table.name),
+  })
+)
+
+export const guardianPreferences = pgTable(
+  'guardian_preferences',
+  {
+    id: text('id').primaryKey().$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    guardianId: text('guardian_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** email | whatsapp | both | off */
+    channel: text('channel').notNull().default('email'),
+    whatsappOptIn: boolean('whatsapp_opt_in').notNull().default(false),
+    whatsappOptInAt: timestamp('whatsapp_opt_in_at', { withTimezone: true }),
+    /** E.164, e.g. +2348031234567 */
+    phone: text('phone'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('guardian_preferences_school_idx').on(table.schoolId),
+    guardianKey: uniqueIndex('guardian_preferences_guardian_key').on(
+      table.schoolId,
+      table.guardianId
+    ),
+  })
+)
+
+export const messageCredits = pgTable(
+  'message_credits',
+  {
+    id: text('id').primaryKey().$defaultFn(() => crypto.randomUUID()),
+    schoolId: text('school_id')
+      .notNull()
+      .references(() => schools.id, { onDelete: 'cascade' }),
+    /** 'YYYY-MM' */
+    month: text('month').notNull(),
+    /** email | whatsapp */
+    channel: text('channel').notNull(),
+    sentCount: integer('sent_count').notNull().default(0),
+    resetAt: timestamp('reset_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolIdx: index('message_credits_school_idx').on(table.schoolId),
+    monthChannelKey: uniqueIndex('message_credits_month_channel_key').on(
+      table.schoolId,
+      table.month,
+      table.channel
+    ),
+  })
+)
+
+export const deliveryAttempts = pgTable(
+  'delivery_attempts',
+  {
+    id: text('id').primaryKey().$defaultFn(() => crypto.randomUUID()),
+    deliveryId: text('delivery_id')
+      .notNull()
+      .references(() => notificationDeliveries.id, { onDelete: 'cascade' }),
+    channel: text('channel').notNull(),
+    provider: text('provider').notNull(),
+    status: text('status').notNull(),
+    providerMessageId: text('provider_message_id'),
+    error: text('error'),
+    attemptedAt: timestamp('attempted_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    deliveryIdx: index('delivery_attempts_delivery_idx').on(table.deliveryId),
+    attemptedIdx: index('delivery_attempts_attempted_idx').on(table.attemptedAt),
+  })
+)
+
+export const notificationChannelsRelations = relations(
+  notificationChannels,
+  ({ one }) => ({
+    school: one(schools, {
+      fields: [notificationChannels.schoolId],
+      references: [schools.id],
+    }),
+  })
+)
+
+export const whatsappTemplatesRelations = relations(whatsappTemplates, ({ one }) => ({
+  school: one(schools, {
+    fields: [whatsappTemplates.schoolId],
+    references: [schools.id],
+  }),
+}))
+
+export const guardianPreferencesRelations = relations(guardianPreferences, ({ one }) => ({
+  school: one(schools, {
+    fields: [guardianPreferences.schoolId],
+    references: [schools.id],
+  }),
+  guardian: one(users, {
+    fields: [guardianPreferences.guardianId],
+    references: [users.id],
+  }),
+}))
+
+export const messageCreditsRelations = relations(messageCredits, ({ one }) => ({
+  school: one(schools, {
+    fields: [messageCredits.schoolId],
+    references: [schools.id],
+  }),
+}))
+
+export const deliveryAttemptsRelations = relations(deliveryAttempts, ({ one }) => ({
+  delivery: one(notificationDeliveries, {
+    fields: [deliveryAttempts.deliveryId],
+    references: [notificationDeliveries.id],
+  }),
+}))

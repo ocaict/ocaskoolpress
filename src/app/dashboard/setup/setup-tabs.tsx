@@ -18,6 +18,7 @@ const tabs = [
   { href: '/dashboard/setup/fees', label: 'Fees' },
   { href: '/dashboard/setup/payments', label: 'Payments' },
   { href: '/dashboard/setup/settings', label: 'Settings' },
+  { href: '/dashboard/setup/notifications', label: 'Notifications' },
 ]
 
 export function SetupTabs() {

@@ -12,12 +12,17 @@
 import { db } from '@/db'
 import { jobRuns, jobs } from '@/db/schema'
 import { and, desc, eq, gte, lt } from 'drizzle-orm'
+import { CompositeNotifier } from '@/lib/notifications'
 import { runAbsenceDigest } from './absenceDigest'
 import { runFeeReminder } from './feeReminder'
 import { runResultsPublished } from './resultsPublished'
 import { runWeeklyBursarSummary } from './weeklyBursarSummary'
 
-type JobHandler = (schoolId: string, jobId: string) => Promise<void>
+type JobHandler = (
+  schoolId: string,
+  jobId: string,
+  notifier: CompositeNotifier
+) => Promise<void>
 
 const HANDLERS: Record<string, JobHandler> = {
   absence_digest: runAbsenceDigest,
@@ -136,7 +141,7 @@ export async function runDueJobs(): Promise<number> {
       .returning({ id: jobRuns.id })
 
     try {
-      await handler(job.schoolId, job.id)
+      await handler(job.schoolId, job.id, new CompositeNotifier(job.schoolId))
 
       await db
         .update(jobRuns)

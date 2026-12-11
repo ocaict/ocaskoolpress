@@ -6,7 +6,7 @@ import { and, desc, eq } from 'drizzle-orm'
 import { requireAdminTenant } from '@/lib/tenant'
 import type { Tenant } from '@/lib/tenant'
 import type { SetupState } from '@/app/dashboard/setup/setup-state'
-import { runDueJobs } from '@/lib/jobs/scheduler'
+import { runDueJobs, nextRunAfter } from '@/lib/jobs/scheduler'
 
 const read = (formData: FormData, key: string): string => {
   const value = formData.get(key)
@@ -47,6 +47,13 @@ export type JobRunRow = {
   createdAt: Date
 }
 
+const JOB_TYPES: { value: string; label: string; defaultCron: string }[] = [
+  { value: 'absence_digest', label: 'Daily absence digest', defaultCron: '0 8 * * *' },
+  { value: 'fee_reminder', label: 'Fee due-date reminders', defaultCron: '0 9 * * *' },
+  { value: 'weekly_bursar_summary', label: 'Weekly bursar summary', defaultCron: '0 9 * * 1' },
+  { value: 'results_published', label: 'Results published notice', defaultCron: '0 17 * * *' },
+]
+
 /** List all jobs for a school. */
 export async function listJobs(tenant: Tenant): Promise<JobRow[]> {
   const rows = await db
@@ -65,6 +72,87 @@ export async function listJobs(tenant: Tenant): Promise<JobRow[]> {
     .orderBy(desc(jobs.createdAt))
 
   return rows
+}
+
+/** List dead-letter (failed, retries exhausted) job runs for this school. */
+export async function getDeadLetters(tenant: Tenant) {
+  return db
+    .select({
+      id: jobRuns.id,
+      jobId: jobRuns.jobId,
+      jobName: jobs.name,
+      jobType: jobs.type,
+      status: jobRuns.status,
+      attempts: jobRuns.attempts,
+      maxAttempts: jobRuns.maxAttempts,
+      lastError: jobRuns.lastError,
+      startedAt: jobRuns.startedAt,
+      completedAt: jobRuns.completedAt,
+      createdAt: jobRuns.createdAt,
+    })
+    .from(jobRuns)
+    .innerJoin(jobs, eq(jobs.id, jobRuns.jobId))
+    .where(
+      and(
+        eq(jobRuns.schoolId, tenant.id),
+        eq(jobRuns.status, 'failed')
+      )
+    )
+    .orderBy(desc(jobRuns.createdAt))
+    .limit(50)
+}
+
+/** Create a new scheduled job for this school. */
+export async function createJobAction(
+  previous: SetupState,
+  formData: FormData
+): Promise<SetupState> {
+  const { tenant } = await requireAdminTenant()
+
+  const name = read(formData, 'name').trim()
+  const type = read(formData, 'type').trim()
+  const cron = read(formData, 'cron').trim()
+
+  if (!name) {
+    return failed(previous, { name: 'Job name is required.' })
+  }
+  if (!type) {
+    return failed(previous, { type: 'Job type is required.' })
+  }
+  if (!cron) {
+    return failed(previous, { cron: 'Cron schedule is required.' })
+  }
+
+  const known = JOB_TYPES.find((t) => t.value === type)
+  if (!known) {
+    return failed(previous, { type: 'Unknown job type.' })
+  }
+
+  let resolvedCron = cron
+  let nextRunAt: Date | null = null
+  try {
+    nextRunAt = nextRunAfter(cron, new Date())
+  } catch {
+    // fall back to the raw cron; next run will be computed on first execution
+  }
+
+  await db
+    .insert(jobs)
+    .values({
+      schoolId: tenant.id,
+      name,
+      type,
+      cron: resolvedCron,
+      isActive: true,
+      nextRunAt,
+    })
+
+  return {
+    errors: {},
+    ok: true,
+    done: previous.done + 1,
+    message: `Job "${name}" created.`,
+  }
 }
 
 /** Toggle a job's active state. */
@@ -179,3 +267,5 @@ export async function runAllDueJobsAction(
     return failed(previous, {}, 'Failed to run jobs.')
   }
 }
+
+export { JOB_TYPES }

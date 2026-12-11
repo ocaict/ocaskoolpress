@@ -7,18 +7,22 @@
 import { db } from '@/db'
 import {
   invoices,
-  notificationDeliveries,
   notificationTemplates,
   payments,
   users,
 } from '@/db/schema'
 import { and, eq, gte, sql, sum } from 'drizzle-orm'
+import { type Notifier } from '@/lib/notifier'
 
 const SEVEN_DAYS_AGO = new Date()
 SEVEN_DAYS_AGO.setDate(SEVEN_DAYS_AGO.getDate() - 7)
 SEVEN_DAYS_AGO.setHours(0, 0, 0, 0)
 
-export async function runWeeklyBursarSummary(schoolId: string, jobId: string): Promise<void> {
+export async function runWeeklyBursarSummary(
+  schoolId: string,
+  jobId: string,
+  notifier: Notifier
+): Promise<void> {
   // Collect this week's stats
   const [paymentsSummary] = await db
     .select({
@@ -100,7 +104,7 @@ export async function runWeeklyBursarSummary(schoolId: string, jobId: string): P
     .replace('{{defaulters}}', defaulters.toString())
 
   for (const staffMember of staffMembers) {
-    await db.insert(notificationDeliveries).values({
+    await notifier.send({
       schoolId,
       jobRunId: jobId,
       recipientType: staffMember.role,
@@ -108,7 +112,6 @@ export async function runWeeklyBursarSummary(schoolId: string, jobId: string): P
       channel: 'email',
       subject,
       body,
-      status: 'pending',
     })
   }
 }

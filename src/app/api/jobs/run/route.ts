@@ -3,21 +3,28 @@ import { NextResponse } from 'next/server'
 import { db } from '@/db'
 import { jobRuns, jobs } from '@/db/schema'
 import { and, eq } from 'drizzle-orm'
+import { CompositeNotifier } from '@/lib/notifications'
 import { requireAdminTenant } from '@/lib/tenant'
 
-const HANDLERS: Record<string, (schoolId: string, jobId: string) => Promise<void>> = {}
+const HANDLERS: Record<string, (jobId: string) => Promise<void>> = {}
 
-async function loadHandlers() {
+async function loadHandlers(schoolId: string) {
   const { runAbsenceDigest } = await import('@/lib/jobs/absenceDigest')
   const { runFeeReminder } = await import('@/lib/jobs/feeReminder')
   const { runWeeklyBursarSummary } = await import('@/lib/jobs/weeklyBursarSummary')
   const { runResultsPublished } = await import('@/lib/jobs/resultsPublished')
   const { nextRunAfter } = await import('@/lib/jobs/scheduler')
 
-  HANDLERS.absence_digest = runAbsenceDigest
-  HANDLERS.fee_reminder = runFeeReminder
-  HANDLERS.weekly_bursar_summary = runWeeklyBursarSummary
-  HANDLERS.results_published = runResultsPublished
+  const notifier = new CompositeNotifier(schoolId)
+
+  HANDLERS.absence_digest = (jobId) =>
+    runAbsenceDigest(schoolId, jobId, notifier)
+  HANDLERS.fee_reminder = (jobId) =>
+    runFeeReminder(schoolId, jobId, notifier)
+  HANDLERS.weekly_bursar_summary = (jobId) =>
+    runWeeklyBursarSummary(schoolId, jobId, notifier)
+  HANDLERS.results_published = (jobId) =>
+    runResultsPublished(schoolId, jobId, notifier)
 
   return { nextRunAfter }
 }
@@ -54,7 +61,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Job not found' }, { status: 404 })
   }
 
-  const { nextRunAfter } = await loadHandlers()
+  const { nextRunAfter } = await loadHandlers(tenant.id)
   const handler = HANDLERS[job.type]
 
   if (!handler) {
@@ -73,7 +80,7 @@ export async function POST(request: Request) {
     .returning({ id: jobRuns.id })
 
   try {
-    await handler(tenant.id, job.id)
+    await handler(job.id)
 
     await db
       .update(jobRuns)

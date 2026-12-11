@@ -2,7 +2,11 @@ import type { Metadata } from 'next'
 
 import { pageTitle } from '@/brand'
 import { Badge, Card, CardHeader } from '@/components/ui/card'
-import { Field, Input } from '@/components/ui/field'
+import { Button } from '@/components/ui/button'
+import { Field, Input, Select } from '@/components/ui/field'
+import { db } from '@/db'
+import { guardianPreferences } from '@/db/schema'
+import { eq } from 'drizzle-orm'
 import { requireAdminTenant } from '@/lib/tenant'
 
 import { ActionForm } from '../action-form'
@@ -12,6 +16,7 @@ import {
   listParentLinks,
   listParents,
   listStudentsForParents,
+  saveGuardianPreferenceAction,
 } from './actions'
 
 export const metadata: Metadata = {
@@ -20,11 +25,24 @@ export const metadata: Metadata = {
 
 export default async function ParentsPage() {
   const { tenant } = await requireAdminTenant()
-  const [parents, students, links] = await Promise.all([
+  const [parents, students, links] = (await Promise.all([
     listParents(tenant),
     listStudentsForParents(tenant),
     listParentLinks(tenant),
-  ])
+  ])) as [
+    Awaited<ReturnType<typeof listParents>>,
+    Awaited<ReturnType<typeof listStudentsForParents>>,
+    Awaited<ReturnType<typeof listParentLinks>>,
+  ]
+
+  const preferences = await db
+    .select()
+    .from(guardianPreferences)
+    .where(eq(guardianPreferences.schoolId, tenant.id))
+
+  const preferencesByGuardian = new Map(
+    preferences.map((p) => [p.guardianId, p] as [string, typeof preferences[number]])
+  )
 
   const childrenByParent = new Map<string, typeof links>()
   for (const link of links) {
@@ -147,6 +165,8 @@ export default async function ParentsPage() {
             <div className="space-y-3">
               {parents.map((parent) => {
                 const children = childrenByParent.get(parent.id) ?? []
+                const pref = preferencesByGuardian.get(parent.id)
+
                 return (
                   <div key={parent.id} className="p-3 rounded-md bg-surface">
                     <div className="font-medium">{parent.name}</div>
@@ -158,6 +178,68 @@ export default async function ParentsPage() {
                       {children.length === 0
                         ? 'No student linked yet.'
                         : `Linked to: ${children.map((child) => child.studentName).join(', ')}`}
+                    </div>
+
+                    <div className="mt-3 pt-3 border-t">
+                      <h4 className="text-[11px] font-medium text-ink mb-2">
+                        Alert preferences
+                      </h4>
+                      <ActionForm
+                        action={saveGuardianPreferenceAction}
+                        submitLabel="Save"
+                        pendingLabel="Saving"
+                        labels={{
+                          guardianId: 'Guardian',
+                          channel: 'Channel',
+                          phone: 'Phone',
+                        }}
+                      >
+                        <input type="hidden" name="guardianId" value={parent.id} />
+                        <div className="grid gap-3 sm:grid-cols-4">
+                          <Field label="Channel" htmlFor={`channel-${parent.id}`}>
+                            <Select
+                              id={`channel-${parent.id}`}
+                              name="channel"
+                              defaultValue={pref?.channel ?? 'email'}
+                            >
+                              <option value="email">Email</option>
+                              <option value="whatsapp">WhatsApp</option>
+                              <option value="both">Both</option>
+                              <option value="off">Off</option>
+                            </Select>
+                          </Field>
+                          <Field
+                            label="WhatsApp opt-in"
+                            htmlFor={`optin-${parent.id}`}
+                            hint="Parent consents to WhatsApp alerts"
+                          >
+                            <input
+                              id={`optin-${parent.id}`}
+                              name="whatsappOptIn"
+                              type="checkbox"
+                              defaultChecked={pref?.whatsappOptIn === true}
+                              className="h-5 w-5 rounded border-line bg-surface"
+                            />
+                          </Field>
+                          <Field
+                            label="Phone (E.164)"
+                            htmlFor={`phone-${parent.id}`}
+                            hint="+2348031234567"
+                          >
+                            <Input
+                              id={`phone-${parent.id}`}
+                              name="phone"
+                              type="tel"
+                              defaultValue={pref?.phone ?? parent.phone ?? ''}
+                            />
+                          </Field>
+                          <div className="sm:col-span-4 flex items-end gap-2">
+                            <Button type="submit" size="sm">
+                              Save preference
+                            </Button>
+                          </div>
+                        </div>
+                      </ActionForm>
                     </div>
                   </div>
                 )
